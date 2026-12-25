@@ -1,6 +1,7 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, FlatList, RefreshControl, Text, View } from "react-native";
+import Ionicons from "@react-native-vector-icons/ionicons";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, Job } from "@/src/api";
@@ -26,6 +27,7 @@ export default function JobsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<Filter>("active");
+  const [snow, setSnow] = useState<{ date: string; inches: number; address: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -36,7 +38,10 @@ export default function JobsScreen() {
     }
   }, []);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => {
+    load();
+    if (!isPro) api<{ alert: typeof snow }>("/snow-forecast").then((r) => setSnow(r.alert)).catch(() => {});
+  }, [load, isPro]));
 
   const list = (jobs ?? []).filter((j) => (filter === "active" ? ACTIVE.includes(j.status) : !ACTIVE.includes(j.status)));
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
@@ -51,6 +56,15 @@ export default function JobsScreen() {
           items={[{ key: "active", label: "Active" }, { key: "past", label: "Past" }]}
         />
       </Header>
+      {!isPro && snow ? (
+        <Pressable testID="snow-alert-banner" onPress={() => router.push("/post")} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, marginHorizontal: space.lg, marginTop: space.md, padding: space.md, minHeight: 48, borderRadius: 12, backgroundColor: colors.brandSecondary }}>
+          <Ionicons name="snow" size={20} color={colors.brandPrimary} />
+          <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 13, lineHeight: 18, color: colors.onBrandSecondary }}>
+            About {snow.inches}&quot; of snow is forecast for {new Date(`${snow.date}T12:00:00`).toLocaleDateString([], { weekday: "long" })} at {snow.address}. Book now to get ahead of the rush.
+          </Text>
+          <Text style={{ fontFamily: font.bold, fontSize: 13, color: colors.brandPrimary }}>Book</Text>
+        </Pressable>
+      ) : null}
       {jobs === null && !error ? (
         <Centered><ActivityIndicator color={colors.brandPrimary} /></Centered>
       ) : error ? (

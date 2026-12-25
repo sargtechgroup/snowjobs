@@ -615,6 +615,41 @@ async def snow_days(lat: float, lng: float) -> dict[str, float]:
     return {day: cm or 0.0 for day, cm in zip(d["time"], d["snowfall_sum"])}
 
 
+@api.get("/snow-forecast")
+async def snow_forecast(user=Depends(current_user)):
+    """Snow expected in the next 3 days at the client's most recent snow job address, or {"alert": None}."""
+    job = await db.jobs.find_one({"customer_id": user["id"], "service": "snow", "lat": {"$ne": None}, **LIVE},
+                                 JOB_FIELDS, sort=[("created_at", -1)])
+    if not job:
+        return {"alert": None}
+    try:
+        async with httpx.AsyncClient(timeout=10) as c:
+            r = await c.get("https://api.open-meteo.com/v1/forecast", params={
+                "latitude": job["lat"], "longitude": job["lng"], "daily": "snowfall_sum", "forecast_days": 3,
+                "timezone": "auto"})
+        d = r.json()["daily"]
+    except Exception as exc:  # noqa: BLE001 - no banner is better than an error on the jobs screen
+        logger.warning("snow forecast failed: %s", exc)
+        return {"alert": None}
+    for day, cm in zip(d["time"], d["snowfall_sum"]):
+        if (cm or 0) >= SNOW_CM:
+            return {"alert": {"date": day, "inches": round(cm / 2.54, 1), "address": job["address"]}}
+    return {"alert": None}
+
+
+@api.get("/plus/perks")
+async def plus_perks(user=Depends(current_user)):
+    """Numbers for the membership screen, counted from the user's own jobs (all time)."""
+    auto = await db.jobs.count_documents({"customer_id": user["id"], "repeat": {"$in": ["weekly", "snowfall"]},
+                                          "rebooked_from": {"$exists": True}, **LIVE})
+    early = 0
+    async for j in db.jobs.find({"contractor_id": user["id"], **LIVE}, {"_id": 0, "created_at": 1, "history": 1}):
+        took = next((h["at"] for h in j.get("history", []) if h["status"] == "accepted"), None)
+        if took and datetime.fromisoformat(took) - datetime.fromisoformat(j["created_at"]) <= timedelta(minutes=30):
+            early += 1
+    return {"auto_booked": auto, "early_gigs": early}
+
+
 async def snow_check() -> int:
     """Book the next visit for every finished snow job set to repeat after snowfall, if it snowed since."""
     booked = 0

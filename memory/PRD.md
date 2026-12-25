@@ -60,3 +60,8 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
 - RevenueCat "YardHero Plus" (see /app/memory/revenuecat.md): early gig access for contractors,
   weekly + snowfall auto-booking for clients; gating is client-side only
 - Extra test user: test_session_other (approved contractor user_other, has a Test Store membership)
+
+## Added (iteration 6)
+- Plus plans: free first week (P1W trial) added in RevenueCat, prices unchanged ($9.99 / $79.99); price changes go through the agent
+- Member stats on the paywall (`/api/plus/perks`), snow forecast banner for clients on Jobs (`/api/snow-forecast`, Open-Meteo, next 3 days)
+- Bank payouts still blocked: Stripe Connect not enabled

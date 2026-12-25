@@ -2,8 +2,10 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import uuid
 from contextlib import suppress
+from html import escape
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Literal, Optional
@@ -25,6 +27,7 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
 from storage import APP_NAME, get_object, put_object  # noqa: E402
+from emailer import EMAIL_FROM_NAME, send_email  # noqa: E402
 
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
@@ -54,6 +57,7 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("stripe_payment_intent_id", ASCENDING)], name="pi"),
     ],
     "files": [IndexModel([("storage_path", ASCENDING)], name="path")],
+    "messages": [IndexModel([("job_id", ASCENDING), ("created_at", ASCENDING)], name="job")],
 }
 
 
@@ -418,6 +422,7 @@ class JobIn(EstimateIn):
 
 
 LIVE = {"is_deleted": {"$ne": True}}
+JOB_FIELDS = {"_id": 0, "receipt_token": 0}  # the receipt photo token never leaves the server
 
 
 async def geocode(address: str) -> Optional[tuple[float, float]]:
@@ -433,7 +438,7 @@ async def geocode(address: str) -> Optional[tuple[float, float]]:
 
 
 async def get_job(job_id: str) -> dict:
-    job = await db.jobs.find_one({"id": job_id, **LIVE}, {"_id": 0})
+    job = await db.jobs.find_one({"id": job_id, **LIVE}, JOB_FIELDS)
     if not job:
         raise HTTPException(404, "Job not found")
     return job
@@ -475,7 +480,7 @@ async def create_job(body: JobIn, user=Depends(current_user)):
 @api.get("/jobs/mine")
 async def my_jobs(user=Depends(current_user)):
     field = "customer_id" if user.get("role") == "customer" else "contractor_id"
-    return await db.jobs.find({field: user["id"], **LIVE}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return await db.jobs.find({field: user["id"], **LIVE}, JOB_FIELDS).sort("created_at", -1).to_list(200)
 
 
 @api.get("/jobs/open")
@@ -484,7 +489,7 @@ async def open_jobs(service: Optional[str] = None, user=Depends(current_user)):
     q = {"status": "open", "customer_id": {"$ne": user["id"]}, **LIVE}
     if service:
         q["service"] = service
-    return await db.jobs.find(q, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return await db.jobs.find(q, JOB_FIELDS).sort("created_at", -1).to_list(200)
 
 
 @api.get("/jobs/{job_id}")
@@ -696,13 +701,92 @@ async def start_job(job_id: str, user=Depends(current_user)):
 
 
 @api.post("/jobs/{job_id}/complete")
-async def complete_job(job_id: str, user=Depends(current_user)):
+async def complete_job(job_id: str, request: Request, user=Depends(current_user)):
     job = await get_job(job_id)
     assigned(job, user)
     if not job.get("after_photo"):
         raise HTTPException(400, "Take an after photo first")
-    return await transition(job_id, {"status": "in_progress"},
-                            {"completed_at": now().isoformat(), "payout_status": "held", "proposed_price": None}, "completed")
+    job = await transition(job_id, {"status": "in_progress"}, {
+        "completed_at": now().isoformat(), "payout_status": "held", "proposed_price": None,
+        "receipt_token": secrets.token_urlsafe(24)}, "completed")
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    app.state.tasks.add(t := asyncio.create_task(send_receipt(job["id"], f"https://{host}")))
+    t.add_done_callback(app.state.tasks.discard)
+    job.pop("receipt_token", None)
+    return job
+
+
+# ---------------------------------------------------------------- email receipt
+async def send_receipt(job_id: str, base: str) -> None:
+    """Email the client a receipt with the before & after photos. Never blocks or fails the job."""
+    try:
+        job = await db.jobs.find_one({"id": job_id}, {"_id": 0})
+        client_user = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
+        photo = lambda kind: (  # noqa: E731
+            f'<td width="50%" style="padding:4px;font-size:12px;color:#687169">{kind.title()}<br>'
+            f'<img src="{base}/api/receipts/{job["receipt_token"]}/{kind}" width="260" alt="{kind} photo" '
+            f'style="width:100%;max-width:260px;border-radius:8px"></td>')
+        lines = "".join(f'<tr><td style="padding:4px 0">{escape(ln["label"])}</td>'
+                        f'<td align="right">${ln["amount"]:.2f}</td></tr>' for ln in job["estimate"]["lines"])
+        html = (
+            '<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;font-family:Arial,sans-serif;'
+            'color:#111812"><tr><td style="padding:24px">'
+            f'<h2 style="margin:0 0 4px;color:#2F5233">Your {escape(job["service_label"])} is done</h2>'
+            f'<p style="margin:0 0 16px;color:#687169">{escape(job["address"])}<br>'
+            f'Completed {escape(job["completed_at"][:10])} by {escape(job.get("contractor_name") or "your contractor")}</p>'
+            f'<table role="presentation" width="100%"><tr>{photo("before")}{photo("after")}</tr></table>'
+            f'<table role="presentation" width="100%" style="margin-top:16px;font-size:14px">{lines}'
+            f'<tr><td style="padding:8px 0;border-top:1px solid #E1E3DF"><strong>Total charged to your card</strong></td>'
+            f'<td align="right" style="border-top:1px solid #E1E3DF"><strong>${job["price"]:.2f}</strong></td></tr></table>'
+            f'<p style="margin-top:16px">Open {escape(EMAIL_FROM_NAME)} to rate the work.</p>'
+            f'<p style="font-size:12px;color:#888">Sent by {escape(EMAIL_FROM_NAME)}. We never ask for your password or '
+            f'card details by email.</p></td></tr></table>')
+        await send_email(to=[client_user["email"]], subject=f"Your {EMAIL_FROM_NAME} receipt: {job['service_label']}",
+                         html=html, idempotency_key=f"receipt-{job_id}")
+        state = "sent"
+    except Exception as exc:  # noqa: BLE001 - a receipt problem must never break job completion
+        logger.warning("receipt for job %s not sent: %s", job_id, getattr(exc, "detail", exc))
+        state = "failed"
+    await db.jobs.update_one({"id": job_id}, {"$set": {"receipt_status": state}})
+
+
+@api.get("/receipts/{token}/{kind}")
+async def receipt_photo(token: str, kind: Literal["before", "after"]):
+    """Photo link used inside the receipt email; the unguessable token is stored on the job."""
+    job = await db.jobs.find_one({"receipt_token": token, **LIVE}, {"_id": 0})
+    if not job or not job.get(f"{kind}_photo"):
+        raise HTTPException(404, "Not found")
+    data, ctype = await run_in_threadpool(get_object, job[f"{kind}_photo"]["path"])
+    return Response(content=data, media_type=ctype, headers={"Cache-Control": "private, max-age=86400"})
+
+
+# ---------------------------------------------------------------- job chat (client <-> assigned contractor)
+class MessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+def chat_party(job: dict, user: dict, write: bool = False) -> None:
+    party = user["id"] in (job["customer_id"], job.get("contractor_id"))
+    if not job.get("contractor_id") or not (party or (user.get("is_owner") and not write)):
+        raise HTTPException(404, "Job not found")
+
+
+@api.get("/jobs/{job_id}/messages")
+async def list_messages(job_id: str, user=Depends(current_user)):
+    chat_party(await get_job(job_id), user)
+    return await db.messages.find({"job_id": job_id}, {"_id": 0}).sort("created_at", 1).to_list(500)
+
+
+@api.post("/jobs/{job_id}/messages")
+async def send_message(job_id: str, body: MessageIn, user=Depends(current_user)):
+    job = await get_job(job_id)
+    chat_party(job, user, write=True)
+    if job["status"] == "cancelled":
+        raise HTTPException(400, "This job was cancelled")
+    msg = {"id": str(uuid.uuid4()), "job_id": job_id, "sender_id": user["id"], "sender_name": user.get("name"),
+           "text": body.text.strip(), "created_at": now().isoformat()}
+    await db.messages.insert_one(msg.copy())
+    return msg
 
 
 # ---------------------------------------------------------------- stripe webhook
@@ -873,7 +957,7 @@ async def owner_overview(user=Depends(current_user)):
     require_owner(user)
     people = await db.users.find({"vetting_status": {"$in": ["pending", "approved", "rejected"]}}, {"_id": 0}).to_list(500)
     order = {"pending": 0, "approved": 1, "rejected": 2}
-    jobs = await db.jobs.find(LIVE, {"_id": 0, "history": 0, "estimate": 0}).sort("created_at", -1).to_list(300)
+    jobs = await db.jobs.find(LIVE, {"_id": 0, "history": 0, "estimate": 0, "receipt_token": 0}).sort("created_at", -1).to_list(300)
     return {
         "contractors": sorted(({**{k: p.get(k) for k in ("user_id", "name", "email", "vetting_status", "vetting", "is_demo")},
                                 "rating": p.get("rating", 5.0), "rating_count": p.get("rating_count", 0)}
@@ -1002,6 +1086,7 @@ app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origin_regex=".
 
 @app.on_event("startup")
 async def start_index_build():
+    app.state.tasks = set()
     app.state.index_task = asyncio.create_task(boot())
 
 

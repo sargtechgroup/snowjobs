@@ -12,7 +12,8 @@
       "bundleIdentifier": "com.emergent.snowcrew.kws9mt",
       "infoPlist": {
         "NSCameraUsageDescription": "Take before and after photos of each job",
-        "NSPhotoLibraryUsageDescription": "Attach before and after photos to jobs"
+        "NSPhotoLibraryUsageDescription": "Attach before and after photos to jobs",
+        "NSLocationWhenInUseUsageDescription": "Show the closest gigs first with distances"
       }
     },
     "android": {
@@ -21,7 +22,7 @@
         "backgroundColor": "#000000"
       },
       "package": "com.emergent.snowcrew.kws9mt",
-      "permissions": ["android.permission.CAMERA", "android.permission.READ_MEDIA_IMAGES"]
+      "permissions": ["android.permission.CAMERA", "android.permission.READ_MEDIA_IMAGES", "android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"]
     },
     "web": {
       "bundler": "metro",
@@ -44,6 +45,10 @@
       "expo-secure-store",
       "expo-web-browser",
       "expo-status-bar",
+      [
+        "expo-location",
+        { "locationWhenInUsePermission": "Show the closest gigs first with distances" }
+      ],
       [
         "expo-image-picker",
         {

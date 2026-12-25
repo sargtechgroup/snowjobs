@@ -38,3 +38,11 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
 ## Backlog
 - P1: Enable Stripe Connect and verify payouts end to end
 - P2: Distance filter / contractor location, job chat, email receipts, client ratings by contractors
+
+## Added (iteration 3)
+- Nearby jobs: contractor location (expo-location, asked on tap) sorts Find by distance and shows miles per gig
+- Job chat: `/chat/[id]`, client <-> assigned contractor, polled every 5s (`/api/jobs/{id}/messages`)
+- Email receipt: sent to the client on completion via Emergent managed email (`backend/emailer.py`),
+  with before/after photos served from `/api/receipts/{token}/{kind}`
+- Bank payouts: code path ready (Connect account onboarding + transfers); blocked until the owner
+  claims the Stripe sandbox and enables Connect in the Stripe dashboard

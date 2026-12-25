@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, Job, money } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { JobsMap } from "@/src/components/JobsMap";
+import { Coords, milesBetween, NearbyToggle } from "@/src/components/Nearby";
 import { VettingForm } from "@/src/components/VettingForm";
 import { ChipRow } from "@/src/components/Chips";
 import { Header } from "@/src/components/Header";
@@ -61,6 +62,10 @@ export default function FindScreen() {
     }
   };
 
+  const [coords, setCoords] = useState<Coords | null>(null);
+  const dist = (j: Job) => (coords && j.lat != null && j.lng != null ? milesBetween(coords, { lat: j.lat, lng: j.lng }) : undefined);
+  const sorted = coords ? [...(jobs ?? [])].sort((a, b) => (dist(a) ?? Infinity) - (dist(b) ?? Infinity)) : jobs ?? [];
+
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
   const pins = (jobs ?? []).filter((j) => j.lat != null && j.lng != null).map((j) => ({ id: j.id, lat: j.lat as number, lng: j.lng as number, label: `${j.service_label} · ${money(j.contractor_share)} payout` }));
 
@@ -92,7 +97,7 @@ export default function FindScreen() {
         </Centered>
       ) : (
         <FlatList
-          data={jobs ?? []}
+          data={sorted}
           keyExtractor={(j) => j.id}
           contentContainerStyle={{ padding: space.lg, gap: space.md, paddingBottom: bottomChrome + space.xl, flexGrow: 1 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(filter); setRefreshing(false); }} tintColor={colors.brandPrimary} />}
@@ -101,12 +106,18 @@ export default function FindScreen() {
               job={item}
               index={index}
               showPayout
+              distance={dist(item)}
               footer={
                 <Button testID={`accept-job-${item.id}`} title="Accept gig" icon="checkmark" loading={accepting === item.id} onPress={() => accept(item.id)} />
               }
             />
           )}
-          ListHeaderComponent={pins.length ? <JobsMap pins={pins} onSelect={openJob} /> : undefined}
+          ListHeaderComponent={
+            <View style={{ gap: space.md }}>
+              {pins.length ? <JobsMap pins={pins} onSelect={openJob} /> : null}
+              {jobs?.length ? <NearbyToggle coords={coords} onCoords={setCoords} /> : null}
+            </View>
+          }
           ListEmptyComponent={<EmptyState testID="find-empty" icon="hammer-outline" title="No open gigs right now" body="Pull down to refresh. New jobs show up as customers post them." />}
         />
       )}

@@ -9,7 +9,7 @@ import { ServiceIcon, StatusChip } from "@/src/components/ui";
 import { font, radius, space } from "@/src/fonts";
 import { makeStyles, useTheme } from "@/src/theme";
 
-export function JobCard({ job, index, showPayout, footer }: { job: Job; index: number; showPayout?: boolean; footer?: React.ReactNode }) {
+export function JobCard({ job, index, showPayout, footer, distance }: { job: Job; index: number; showPayout?: boolean; footer?: React.ReactNode; distance?: number }) {
   const styles = useStyles();
   const { colors } = useTheme();
   const router = useRouter();
@@ -33,6 +33,12 @@ export function JobCard({ job, index, showPayout, footer }: { job: Job; index: n
         </View>
         <View style={styles.metaRow}>
           <StatusChip status={job.status} />
+          {distance !== undefined ? (
+            <View style={styles.meta} testID={`job-distance-${job.id}`}>
+              <Ionicons name="navigate-outline" size={14} color={colors.brandPrimary} />
+              <Text style={[styles.caption, { color: colors.brandPrimary }]}>{distance < 10 ? distance.toFixed(1) : Math.round(distance)} mi</Text>
+            </View>
+          ) : null}
           <View style={styles.meta}>
             <Ionicons name="resize-outline" size={14} color={colors.muted} />
             <Text style={styles.caption}>{job.sqft.toLocaleString()} sq ft</Text>

@@ -147,6 +147,10 @@ export default function JobDetail() {
 
         <BeforeAfter job={job} />
 
+        {job.contractor_id && (isCustomer || isAssigned) && job.status !== "cancelled" ? (
+          <Button testID="job-chat-button" title={isCustomer ? "Message contractor" : "Message client"} icon="chatbubbles-outline" variant="secondary" onPress={() => router.push(`/chat/${job.id}`)} />
+        ) : null}
+
         <View style={styles.card} testID="job-price-card">
           {job.estimate.lines.map((l) => (
             <View key={l.label} style={styles.line}>

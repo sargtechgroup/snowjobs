@@ -65,3 +65,8 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
 - Plus plans: free first week (P1W trial) added in RevenueCat, prices unchanged ($9.99 / $79.99); price changes go through the agent
 - Member stats on the paywall (`/api/plus/perks`), snow forecast banner for clients on Jobs (`/api/snow-forecast`, Open-Meteo, next 3 days)
 - Bank payouts still blocked: Stripe Connect not enabled
+
+## Added (iteration 7)
+- Snow banner one-tap booking of the last snow contractor (`/api/snow-forecast` returns book_job_id; uses `/jobs/{id}/rebook`)
+- Contractor leaderboard on Earnings (`/api/contractor/leaderboard`: jobs finished this month, then rating)
+- Pending on user: Stripe Connect (payouts), new Plus prices

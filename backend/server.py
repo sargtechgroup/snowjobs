@@ -633,8 +633,41 @@ async def snow_forecast(user=Depends(current_user)):
         return {"alert": None}
     for day, cm in zip(d["time"], d["snowfall_sum"]):
         if (cm or 0) >= SNOW_CM:
-            return {"alert": {"date": day, "inches": round(cm / 2.54, 1), "address": job["address"]}}
+            # One-tap booking: the latest finished snow visit that hasn't been booked again yet.
+            active = await db.jobs.find_one({"customer_id": user["id"], "service": "snow", **LIVE,
+                                             "status": {"$in": ["open", "accepted", "in_progress"]}}, {"_id": 0, "id": 1})
+            last = None if active else await db.jobs.find_one(
+                {"customer_id": user["id"], "service": "snow", "status": {"$in": ["completed", "paid"]},
+                 "contractor_id": {"$ne": None}, "rebooked_to": {"$exists": False}, **LIVE},
+                JOB_FIELDS, sort=[("created_at", -1)])
+            return {"alert": {"date": day, "inches": round(cm / 2.54, 1), "address": (last or job)["address"],
+                              "already_booked_job_id": active["id"] if active else None,
+                              "book_job_id": last["id"] if last else None,
+                              "contractor_name": last.get("contractor_name") if last else None}}
     return {"alert": None}
+
+
+def short_name(name: Optional[str]) -> str:
+    parts = (name or "Contractor").split()
+    return parts[0] if len(parts) == 1 else f"{parts[0]} {parts[-1][0]}."
+
+
+@api.get("/contractor/leaderboard")
+async def leaderboard(user=Depends(current_user)):
+    """Approved contractors ranked by jobs finished this month, then rating. Names are shortened."""
+    require_role(user, "contractor")
+    start = now().replace(day=1, hour=0, minute=0, second=0, microsecond=0).isoformat()
+    done: dict[str, int] = {}
+    async for j in db.jobs.find({"status": {"$in": ["completed", "paid"]}, "completed_at": {"$gte": start}, **LIVE},
+                                {"_id": 0, "contractor_id": 1}):
+        done[j["contractor_id"]] = done.get(j["contractor_id"], 0) + 1
+    people = await db.users.find({"vetting_status": "approved"}, {"_id": 0, "user_id": 1, "name": 1, "rating": 1}).to_list(2000)
+    rows = sorted(({"user_id": p["user_id"], "name": short_name(p.get("name")), "rating": p.get("rating", 5.0),
+                    "jobs": done.get(p["user_id"], 0)} for p in people), key=lambda r: (-r["jobs"], -r["rating"], r["name"]))
+    for i, r in enumerate(rows):
+        r["rank"] = i + 1
+        r["me"] = r.pop("user_id") == user["id"]
+    return {"month": now().strftime("%B"), "total": len(rows), "top": rows[:5], "me": next((r for r in rows if r["me"]), None)}
 
 
 @api.get("/plus/perks")

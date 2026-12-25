@@ -9,7 +9,7 @@ import { useAuth } from "@/src/auth";
 import { ChipRow } from "@/src/components/Chips";
 import { Header } from "@/src/components/Header";
 import { JobCard } from "@/src/components/JobCard";
-import { Button, Centered, EmptyState } from "@/src/components/ui";
+import { Button, Centered, EmptyState, useToast } from "@/src/components/ui";
 import { font, space } from "@/src/fonts";
 import { usesNativeTabs } from "@/src/navigation";
 import { useTheme } from "@/src/theme";
@@ -27,7 +27,9 @@ export default function JobsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<Filter>("active");
-  const [snow, setSnow] = useState<{ date: string; inches: number; address: string } | null>(null);
+  const [snow, setSnow] = useState<{ date: string; inches: number; address: string; book_job_id: string | null; already_booked_job_id: string | null; contractor_name: string | null } | null>(null);
+  const [booking, setBooking] = useState(false);
+  const toast = useToast();
 
   const load = useCallback(async () => {
     try {
@@ -44,6 +46,23 @@ export default function JobsScreen() {
   }, [load, isPro]));
 
   const list = (jobs ?? []).filter((j) => (filter === "active" ? ACTIVE.includes(j.status) : !ACTIVE.includes(j.status)));
+  const snowTap = async () => {
+    if (!snow) return;
+    if (snow.already_booked_job_id) return router.push(`/job/${snow.already_booked_job_id}`);
+    if (!snow.book_job_id) return router.push("/post");
+    setBooking(true);
+    try {
+      const next = await api<Job>(`/jobs/${snow.book_job_id}/rebook`, { body: {} });
+      toast(`Booked — offered to ${snow.contractor_name ?? "your contractor"} first`, "success");
+      setSnow(null);
+      router.push(`/job/${next.id}`);
+    } catch (e: any) {
+      toast(e.message, "error");
+    } finally {
+      setBooking(false);
+    }
+  };
+
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
 
   return (
@@ -57,12 +76,15 @@ export default function JobsScreen() {
         />
       </Header>
       {!isPro && snow ? (
-        <Pressable testID="snow-alert-banner" onPress={() => router.push("/post")} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, marginHorizontal: space.lg, marginTop: space.md, padding: space.md, minHeight: 48, borderRadius: 12, backgroundColor: colors.brandSecondary }}>
+        <Pressable testID="snow-alert-banner" disabled={booking} onPress={snowTap} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, marginHorizontal: space.lg, marginTop: space.md, padding: space.md, minHeight: 48, borderRadius: 12, backgroundColor: colors.brandSecondary }}>
           <Ionicons name="snow" size={20} color={colors.brandPrimary} />
           <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 13, lineHeight: 18, color: colors.onBrandSecondary }}>
-            About {snow.inches}&quot; of snow is forecast for {new Date(`${snow.date}T12:00:00`).toLocaleDateString([], { weekday: "long" })} at {snow.address}. Book now to get ahead of the rush.
+            About {snow.inches}&quot; of snow is forecast for {new Date(`${snow.date}T12:00:00`).toLocaleDateString([], { weekday: "long" })} at {snow.address}.{" "}
+            {snow.already_booked_job_id ? "Your snow job is already booked." : snow.book_job_id ? `One tap books ${snow.contractor_name ?? "your usual contractor"} again at today's price. Your card is charged when they accept.` : "Book now to get ahead of the rush."}
           </Text>
-          <Text style={{ fontFamily: font.bold, fontSize: 13, color: colors.brandPrimary }}>Book</Text>
+          {booking ? <ActivityIndicator color={colors.brandPrimary} /> : (
+            <Text testID="snow-alert-action" style={{ fontFamily: font.bold, fontSize: 13, color: colors.brandPrimary }}>{snow.already_booked_job_id ? "View" : snow.book_job_id ? `Book ${(snow.contractor_name ?? "again").split(" ")[0]}` : "Book"}</Text>
+          )}
         </Pressable>
       ) : null}
       {jobs === null && !error ? (

@@ -28,6 +28,9 @@ type Earnings = {
   transactions: { id: string; service_label: string; address: string; price: number; contractor_share: number; platform_fee: number; payout_status: string; available_at: string }[];
 };
 
+type Rank = { rank: number; name: string; rating: number; jobs: number; me: boolean };
+type Board = { month: string; total: number; top: Rank[]; me: Rank | null };
+
 const when = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const PAYOUT: Record<string, string> = { available: "Ready to cash out", requested: "Cashout requested", paid: "Sent to bank" };
 
@@ -39,6 +42,7 @@ export default function EarningsScreen() {
   const toast = useToast();
   const { user, setUser } = useAuth();
   const [data, setData] = useState<Earnings | null>(null);
+  const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState<"bank" | "cashout" | null>(null);
@@ -46,6 +50,7 @@ export default function EarningsScreen() {
   const load = useCallback(async () => {
     try {
       setData(await api<Earnings>("/contractor/earnings"));
+      api<Board>("/contractor/leaderboard").then(setBoard).catch(() => {});
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -136,6 +141,24 @@ export default function EarningsScreen() {
               <Button testID="payout-setup-button" title={user?.payout_account_connected ? "Finish bank setup" : "Set up bank"} icon="card-outline" variant="ghost" onPress={setupPayouts} loading={busy === "bank"} />
             ) : null}
           </View>
+
+          {board ? (
+            <View style={styles.card} testID="leaderboard-card">
+              <Text style={styles.cardTitle}>{board.month} leaderboard</Text>
+              <Text style={styles.cardBody} testID="leaderboard-me">
+                {board.me ? `You're #${board.me.rank} of ${board.total} contractors with ${board.me.jobs} finished job${board.me.jobs === 1 ? "" : "s"} this month.` : "Get approved to join the leaderboard."}
+              </Text>
+              {[...board.top, ...(board.me && board.me.rank > board.top.length ? [board.me] : [])].map((r) => (
+                <View key={r.rank} style={{ flexDirection: "row", alignItems: "center", gap: space.md }} testID={`leaderboard-row-${r.rank}`}>
+                  <Text style={[styles.txLabel, { width: 28 }]}>#{r.rank}</Text>
+                  <Text style={[r.me ? styles.txAmt : styles.txLabel, { flex: 1, color: r.me ? colors.brandPrimary : colors.onSurface }]} numberOfLines={1}>{r.me ? "You" : r.name}</Text>
+                  <Text style={styles.cardBody}>★ {r.rating.toFixed(1)}</Text>
+                  <Text style={[styles.txLabel, { width: 64, textAlign: "right" }]}>{r.jobs} job{r.jobs === 1 ? "" : "s"}</Text>
+                </View>
+              ))}
+              <Text style={styles.cardBody}>Ranked by jobs finished this month, then rating.</Text>
+            </View>
+          ) : null}
 
           <Text style={styles.section}>Finished jobs</Text>
           {data.transactions.length === 0 ? (

@@ -88,7 +88,7 @@ export default function JobDetail() {
     try {
       const j = await fn();
       // Action responses don't carry the per-viewer extras, so keep the ones already loaded.
-      setJob((p) => ({ ...j, unread: j.unread ?? p?.unread, client_rated: j.client_rated ?? p?.client_rated }));
+      setJob((p) => ({ ...j, unread: j.unread ?? p?.unread, contractor_top_month: j.contractor_top_month ?? p?.contractor_top_month, client_rated: j.client_rated ?? p?.client_rated }));
       if (ok) toast(ok, "success");
     } catch (e: any) {
       toast(e.message, "error");
@@ -177,6 +177,12 @@ export default function JobDetail() {
           {job.scheduled_for ? <Info icon="time-outline" text={job.scheduled_for} /> : null}
           {job.notes ? <Info icon="document-text-outline" text={job.notes} /> : null}
           <Info icon="person-outline" text={isCustomer ? (job.contractor_name ? `Contractor: ${job.contractor_name} · ★ ${(job.contractor_rating ?? 5).toFixed(1)}` : "Waiting for a vetted contractor") : `Client: ${job.customer_name} · ★ ${(job.customer_rating ?? 5).toFixed(1)}`} />
+          {job.contractor_top_month ? (
+            <View style={styles.row} testID="top-contractor-badge">
+              <Ionicons name="trophy" size={16} color={colors.warning} />
+              <Text style={[styles.lineAmt, { flex: 1 }]}>Top contractor of {job.contractor_top_month}</Text>
+            </View>
+          ) : null}
           {job.refund_status ? <Info icon="return-down-back-outline" text={job.refund_status === "refunded" ? "Payment refunded to the client's card." : "Refund needs attention — the office has been notified."} /> : null}
         </View>
 

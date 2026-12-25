@@ -30,7 +30,7 @@ type Overview = {
   contractors: Contractor[];
   jobs: Job[];
   disputes: Job[];
-  pricing: { services: Record<Svc, { label: string; rate: number; minimum: number }>; updated_at: string | null };
+  pricing: { services: Record<Svc, { label: string; rate: number; minimum: number }>; conditions: Record<string, { label: string; pct: number }>; surge: { multiplier: number; until: string; note: string } | null; updated_at: string | null };
   sample_jobs: number;
 };
 type Tab = "jobs" | "people" | "clients" | "disputes" | "rates";
@@ -49,11 +49,16 @@ export default function OfficeDashboard() {
   const [picking, setPicking] = useState<string | null>(null);
   const [rates, setRates] = useState<Record<string, { rate: string; minimum: string }>>({});
 
+  const [conds, setConds] = useState<Record<string, string>>({});
+  const [mult, setMult] = useState("1.5");
+  const [hours, setHours] = useState("12");
+
   const load = useCallback(async () => {
     try {
       const d = await api<Overview>("/owner/overview");
       setData(d);
       setRates(Object.fromEntries(Object.entries(d.pricing.services).map(([k, v]) => [k, { rate: String(v.rate), minimum: String(v.minimum) }])));
+      setConds(Object.fromEntries(Object.entries(d.pricing.conditions).map(([k, v]) => [k, String(Math.round(v.pct * 100))])));
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -82,7 +87,13 @@ export default function OfficeDashboard() {
       if (!(rate > 0) || !(minimum >= 0)) return toast("Enter valid numbers for every rate", "error");
       services[k] = { rate, minimum };
     }
-    act("rates", () => api("/owner/pricing", { method: "PUT", body: { services } }), "Rates updated");
+    const conditions: Record<string, number> = {};
+    for (const [k, v] of Object.entries(conds)) {
+      const pct = parseFloat(v);
+      if (!(pct >= 0 && pct <= 200)) return toast("Extras must be between 0% and 200%", "error");
+      conditions[k] = pct / 100;
+    }
+    act("rates", () => api("/owner/pricing", { method: "PUT", body: { services, conditions } }), "Rates updated");
   };
 
   const openJob = useCallback((id: string) => setPicking(id), []);
@@ -257,7 +268,38 @@ export default function OfficeDashboard() {
                   </View>
                 </View>
               ))}
-              <Button testID="rates-save-button" title="Save rates" onPress={saveRates} loading={busy === "rates"} />
+              <View style={styles.card} testID="modifiers-card">
+                <Text style={styles.title}>Extras (added on top of the base price)</Text>
+                {Object.entries(data.pricing.conditions).map(([k, c]) => (
+                  <View key={k} style={styles.between}>
+                    <Text style={[styles.name, { flex: 1 }]}>{c.label}</Text>
+                    <Text style={styles.body}>+</Text>
+                    <TextInput testID={`modifier-${k}-input`} value={conds[k] ?? ""} onChangeText={(t) => setConds((r) => ({ ...r, [k]: t.replace(/[^0-9.]/g, "") }))} keyboardType="decimal-pad" style={[styles.field, { width: 80, textAlign: "right" }]} />
+                    <Text style={styles.body}>%</Text>
+                  </View>
+                ))}
+              </View>
+              <Button testID="rates-save-button" title="Save rates and extras" onPress={saveRates} loading={busy === "rates"} />
+              <View style={[styles.card, data.pricing.surge && { borderColor: colors.warning }]} testID="surge-card">
+                <Text style={styles.title}>Storm surge</Text>
+                {data.pricing.surge ? (
+                  <>
+                    <Text style={styles.body} testID="surge-active">
+                      ON: snow jobs posted now cost ×{data.pricing.surge.multiplier} until {new Date(data.pricing.surge.until).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}. Contractors still keep 70%.
+                    </Text>
+                    <Button testID="surge-stop-button" title="End surge now" variant="ghost" loading={busy === "surge"} onPress={() => act("surge", () => api("/owner/surge", { body: { multiplier: 1 } }), "Storm surge ended")} />
+                  </>
+                ) : (
+                  <>
+                    <Text style={styles.body}>Multiplies the price of new snow jobs for a set time, so contractors earn more on heavy snow days. Jobs already posted keep their price. It switches off by itself.</Text>
+                    <Text style={styles.label}>Multiplier</Text>
+                    <ChipRow testPrefix="surge-mult" value={mult} onChange={setMult} items={[{ key: "1.25", label: "×1.25" }, { key: "1.5", label: "×1.5" }, { key: "2", label: "×2" }, { key: "2.5", label: "×2.5" }]} />
+                    <Text style={styles.label}>For how long</Text>
+                    <ChipRow testPrefix="surge-hours" value={hours} onChange={setHours} items={[{ key: "6", label: "6 hours" }, { key: "12", label: "12 hours" }, { key: "24", label: "24 hours" }, { key: "48", label: "48 hours" }]} />
+                    <Button testID="surge-start-button" title={`Start ×${mult} surge for ${hours} hours`} icon="thunderstorm" loading={busy === "surge"} onPress={() => act("surge", () => api("/owner/surge", { body: { multiplier: parseFloat(mult), hours: parseInt(hours, 10) } }), "Storm surge is on")} />
+                  </>
+                )}
+              </View>
               <View style={styles.card} testID="sample-data-card">
                 <Text style={styles.title}>Sample data</Text>
                 <Text style={styles.body}>{data.sample_jobs ? `${data.sample_jobs} sample job${data.sample_jobs > 1 ? "s" : ""} are in the app so you can try it out.` : "No sample jobs in the app."}</Text>

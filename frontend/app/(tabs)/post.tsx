@@ -15,7 +15,7 @@ import { usesNativeTabs } from "@/src/navigation";
 import { makeStyles, useTheme } from "@/src/theme";
 
 type Service = "snow" | "lawn" | "yard";
-type Estimate = { lines: { label: string; amount: number }[]; total: number; contractor_share: number; platform_fee: number };
+type Estimate = { lines: { label: string; amount: number }[]; total: number; contractor_share: number; platform_fee: number; surge: number | null };
 
 const SERVICES: { key: Service; label: string; icon: string }[] = [
   { key: "snow", label: "Snow", icon: "snow" },
@@ -176,6 +176,7 @@ export default function PostScreen() {
                 <Text style={styles.lineAmt}>{money(l.amount)}</Text>
               </View>
             ))}
+            {est.surge ? <Text style={[styles.hint, { color: colors.onSurface }]} testID="surge-notice">Storm surge is on: snow jobs cost ×{est.surge} right now because of heavy snow. It ends automatically.</Text> : null}
             <View style={styles.divider} />
             <View style={styles.lineRow}>
               <Text style={styles.lineLabel}>Contractor receives (70%)</Text>

@@ -29,7 +29,7 @@ type Earnings = {
 };
 
 type Rank = { rank: number; name: string; rating: number; jobs: number; me: boolean };
-type Board = { month: string; total: number; top: Rank[]; me: Rank | null };
+type Board = { month: string; total: number; top: Rank[]; me: Rank | null; badge: string | null };
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const PAYOUT: Record<string, string> = { available: "Ready to cash out", requested: "Cashout requested", paid: "Sent to bank" };
@@ -156,7 +156,8 @@ export default function EarningsScreen() {
                   <Text style={[styles.txLabel, { width: 64, textAlign: "right" }]}>{r.jobs} job{r.jobs === 1 ? "" : "s"}</Text>
                 </View>
               ))}
-              <Text style={styles.cardBody}>Ranked by jobs finished this month, then rating.</Text>
+              {board.badge ? <Text style={[styles.txLabel, { color: colors.brandPrimary }]} testID="leaderboard-badge">🏆 You were the top contractor of {board.badge}. Clients see this badge on your jobs all month.</Text> : null}
+              <Text style={styles.cardBody}>Ranked by jobs finished this month, then rating. Each month&apos;s winner gets a badge clients can see.</Text>
             </View>
           ) : null}
 

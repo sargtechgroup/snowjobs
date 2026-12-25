@@ -70,3 +70,9 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
 - Snow banner one-tap booking of the last snow contractor (`/api/snow-forecast` returns book_job_id; uses `/jobs/{id}/rebook`)
 - Contractor leaderboard on Earnings (`/api/contractor/leaderboard`: jobs finished this month, then rating)
 - Pending on user: Stripe Connect (payouts), new Plus prices
+
+## Added (iteration 8)
+- Storm surge: office sets a multiplier (x1.25-x2.5) for 6-48h on new snow jobs (`POST /api/owner/surge`), split 70/30, auto-expires
+- Condition surcharges ("extras") editable by the office in Rates (`PUT /api/owner/pricing` conditions)
+- Top contractor of last month badge (settings key `top_contractor`), shown to clients on job detail and to the winner in Earnings
+- Plus prices confirmed unchanged ($9.99 / $79.99, first week free)

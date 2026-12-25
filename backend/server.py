@@ -240,32 +240,47 @@ def split(total: float) -> dict:
     return {"total": round2(total), "contractor_share": share, "platform_fee": round2(total - share)}
 
 
+def surge_now(doc: Optional[dict]) -> Optional[dict]:
+    """The storm surge the office switched on, while it is still running."""
+    if doc and doc.get("multiplier", 1) > 1 and doc.get("until", "") > now().isoformat():
+        return {k: doc.get(k) for k in ("multiplier", "until", "note")}
+    return None
+
+
 async def get_pricing() -> dict:
     doc = await db.settings.find_one({"key": "pricing"}, {"_id": 0}) or {}
-    saved = doc.get("services", {})
+    saved, saved_c = doc.get("services", {}), doc.get("conditions", {})
     services = {k: {**v, **{f: saved[k][f] for f in ("rate", "minimum") if f in saved.get(k, {})}}
                 for k, v in DEFAULT_SERVICES.items()}
-    return {"services": services, "updated_at": doc.get("updated_at")}
+    conditions = {k: {**v, "pct": saved_c.get(k, v["pct"])} for k, v in CONDITIONS.items()}
+    return {"services": services, "conditions": conditions, "updated_at": doc.get("updated_at"),
+            "surge": surge_now(await db.settings.find_one({"key": "surge"}, {"_id": 0}))}
 
 
-def estimate(services: dict, service: str, sqft: int, conditions: list[str]) -> dict:
+def estimate(pricing: dict, service: str, sqft: int, conditions: list[str]) -> dict:
+    services, conds, surge = pricing["services"], pricing["conditions"], pricing.get("surge")
     if service not in services:
         raise HTTPException(400, "Unknown service")
     s = services[service]
     base = max(s["minimum"], sqft * s["rate"])
-    valid = [c for c in conditions if c in CONDITIONS and service in CONDITIONS[c]["services"]]
+    valid = [c for c in conditions if c in conds and service in conds[c]["services"]]
     lines = [{"label": f"{s['label']} · {sqft:,} sq ft", "amount": round2(base)}]
     extra = 0.0
     for c in valid:
-        amt = base * CONDITIONS[c]["pct"]
+        amt = base * conds[c]["pct"]
         extra += amt
-        lines.append({"label": f"{CONDITIONS[c]['label']} (+{int(CONDITIONS[c]['pct'] * 100)}%)", "amount": round2(amt)})
-    return {"service": service, "sqft": sqft, "conditions": valid, "lines": lines, **split(base + extra)}
+        lines.append({"label": f"{conds[c]['label']} (+{round(conds[c]['pct'] * 100)}%)", "amount": round2(amt)})
+    if surge and service == "snow":  # storm surge applies to snow jobs posted while it is on
+        amt = (base + extra) * (surge["multiplier"] - 1)
+        extra += amt
+        lines.append({"label": f"Storm surge (×{surge['multiplier']:g})", "amount": round2(amt)})
+    return {"service": service, "sqft": sqft, "conditions": valid, "lines": lines, **split(base + extra),
+            "surge": surge["multiplier"] if surge and service == "snow" else None}
 
 
 @api.get("/pricing")
 async def pricing():
-    return {**await get_pricing(), "conditions": CONDITIONS, "contractor_share": CONTRACTOR_SHARE}
+    return {**await get_pricing(), "contractor_share": CONTRACTOR_SHARE}
 
 
 class EstimateIn(BaseModel):
@@ -276,7 +291,7 @@ class EstimateIn(BaseModel):
 
 @api.post("/estimate")
 async def estimate_route(body: EstimateIn):
-    return estimate((await get_pricing())["services"], body.service, body.sqft, body.conditions)
+    return estimate(await get_pricing(), body.service, body.sqft, body.conditions)
 
 
 # ---------------------------------------------------------------- stripe helpers
@@ -475,8 +490,9 @@ async def create_job(body: JobIn, user=Depends(current_user)):
     require_role(user, "customer")
     can_post(user)
     await card_for(user)  # a card must be on file: it is charged when a contractor accepts
-    services = (await get_pricing())["services"]
-    est = estimate(services, body.service, body.sqft, body.conditions)
+    pricing = await get_pricing()
+    services = pricing["services"]
+    est = estimate(pricing, body.service, body.sqft, body.conditions)
     job = new_job(user, body.model_dump(), est, services, await geocode(body.address))
     favs = await db.users.find({"user_id": {"$in": user.get("favorite_contractors") or []}, "vetting_status": "approved"},
                                {"_id": 0, "user_id": 1}).to_list(100)
@@ -540,6 +556,8 @@ async def job_detail(job_id: str, user=Depends(current_user)):
     if not can_view(job, user):
         raise HTTPException(404, "Job not found")
     await add_unread([job], user["id"])
+    top = await top_contractor()  # badge clients see next to the contractor's name
+    job["contractor_top_month"] = top["label"] if job.get("contractor_id") and top.get("user_id") == job["contractor_id"] else None
     if job.get("contractor_id") == user["id"]:  # only the contractor sees their own rating of the client
         job["client_rated"] = await db.client_ratings.find_one({"job_id": job_id}, {"_id": 0, "stars": 1, "comment": 1})
     return job
@@ -559,8 +577,9 @@ async def book_again(job: dict, repeat: Optional[str]) -> dict:
     customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
     can_post(customer)
     await card_for(customer)
-    services = (await get_pricing())["services"]
-    est = estimate(services, job["service"], job["sqft"], job["conditions"])
+    pricing = await get_pricing()
+    services = pricing["services"]
+    est = estimate(pricing, job["service"], job["sqft"], job["conditions"])
     pos = (job["lat"], job["lng"]) if job.get("lat") is not None else None
     new = new_job(customer, {**{k: job[k] for k in ("service", "sqft", "address", "notes")},
                              "scheduled_for": SCHEDULE_NOTE[repeat]}, est, services, pos)
@@ -647,6 +666,27 @@ async def snow_forecast(user=Depends(current_user)):
     return {"alert": None}
 
 
+async def top_contractor() -> dict:
+    """Last calendar month's winner (most finished jobs, then rating). Worked out once per month and kept."""
+    first = now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    prev = (first - timedelta(days=1)).replace(day=1)
+    key = prev.strftime("%Y-%m")
+    doc = await db.settings.find_one({"key": "top_contractor"}, {"_id": 0})
+    if doc and doc.get("month") == key:
+        return doc
+    done: dict[str, int] = {}
+    async for j in db.jobs.find({"status": {"$in": ["completed", "paid"]}, **LIVE,
+                                 "completed_at": {"$gte": prev.isoformat(), "$lt": first.isoformat()}},
+                                {"_id": 0, "contractor_id": 1}):
+        done[j["contractor_id"]] = done.get(j["contractor_id"], 0) + 1
+    people = await db.users.find({"user_id": {"$in": list(done)}}, {"_id": 0, "user_id": 1, "rating": 1}).to_list(2000)
+    best = max(people, key=lambda p: (done[p["user_id"]], p.get("rating", 5.0)), default=None)
+    doc = {"key": "top_contractor", "month": key, "label": prev.strftime("%B"),
+           "user_id": best["user_id"] if best else None, "jobs": done[best["user_id"]] if best else 0}
+    await db.settings.update_one({"key": "top_contractor"}, {"$set": doc}, upsert=True)
+    return doc
+
+
 def short_name(name: Optional[str]) -> str:
     parts = (name or "Contractor").split()
     return parts[0] if len(parts) == 1 else f"{parts[0]} {parts[-1][0]}."
@@ -667,7 +707,9 @@ async def leaderboard(user=Depends(current_user)):
     for i, r in enumerate(rows):
         r["rank"] = i + 1
         r["me"] = r.pop("user_id") == user["id"]
-    return {"month": now().strftime("%B"), "total": len(rows), "top": rows[:5], "me": next((r for r in rows if r["me"]), None)}
+    top = await top_contractor()
+    return {"month": now().strftime("%B"), "total": len(rows), "top": rows[:5], "me": next((r for r in rows if r["me"]), None),
+            "badge": top["label"] if top.get("user_id") == user["id"] else None}
 
 
 @api.get("/plus/perks")
@@ -1319,13 +1361,35 @@ class RateIn(BaseModel):
 
 class PricingIn(BaseModel):
     services: dict[Literal["snow", "lawn", "yard"], RateIn]
+    conditions: dict[str, float] = {}  # condition key -> surcharge as a fraction (0.25 = +25%)
+
+
+class SurgeIn(BaseModel):
+    multiplier: float = Field(ge=1, le=3)  # 1 switches the surge off
+    hours: int = Field(24, ge=1, le=72)
+    note: str = Field("", max_length=120)
+
+
+@api.post("/owner/surge")
+async def set_surge(body: SurgeIn, user=Depends(current_user)):
+    """Storm surge: multiplies the price of snow jobs posted during the next `hours`. Split 70/30 as usual."""
+    require_owner(user)
+    await db.settings.update_one({"key": "surge"}, {"$set": {
+        "key": "surge", "multiplier": round(body.multiplier, 2), "note": body.note.strip(),
+        "until": (now() + timedelta(hours=body.hours)).isoformat(), "set_by": user["id"], "set_at": now().isoformat()}},
+        upsert=True)
+    return await get_pricing()
 
 
 @api.put("/owner/pricing")
 async def set_pricing(body: PricingIn, user=Depends(current_user)):
     require_owner(user)
+    bad = [k for k, v in body.conditions.items() if k not in CONDITIONS or not 0 <= v <= 2]
+    if bad:
+        raise HTTPException(400, "Condition surcharges must be between 0% and 200%")
     await db.settings.update_one({"key": "pricing"}, {"$set": {
         "key": "pricing", "services": {k: v.model_dump() for k, v in body.services.items()},
+        **{f"conditions.{k}": round(v, 4) for k, v in body.conditions.items()},
         "updated_at": now().isoformat(), "updated_by": user["id"]}}, upsert=True)
     return await get_pricing()
 
@@ -1363,10 +1427,11 @@ async def seed_samples() -> None:
     for p in SAMPLE_PEOPLE:
         await db.users.update_one({"user_id": p["user_id"]}, {"$setOnInsert": {
             **p, "picture": None, "is_demo": True, "created_at": now()}}, upsert=True)
-    services = (await get_pricing())["services"]
+    pricing = {**await get_pricing(), "surge": None}
+    services = pricing["services"]
     people = {p["user_id"]: p for p in SAMPLE_PEOPLE}
     for cid, service, sqft, conds, address, lat, lng, notes in SAMPLE_JOBS:
-        est = estimate(services, service, sqft, conds)
+        est = estimate(pricing, service, sqft, conds)
         await db.jobs.insert_one(new_job({**people[cid], "is_demo": True},
                                          {"service": service, "sqft": sqft, "address": address, "notes": notes}, est, services, (lat, lng)))
     await db.settings.update_one({"key": "samples_seeded"}, {"$set": {"key": "samples_seeded", "at": now().isoformat()}}, upsert=True)

@@ -103,6 +103,7 @@ export type Job = {
   rating?: { stars: number; comment: string; at: string };
   dispute?: { reason: string; status: "open" | "upheld" | "rejected"; at: string };
   unread?: number;
+  contractor_top_month?: string | null;
   repeat?: "weekly" | "snowfall" | null;
   offered_to?: string[];
   rebooked_to?: string;

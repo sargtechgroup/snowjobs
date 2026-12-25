@@ -58,6 +58,8 @@ INDEXES: dict[str, list[IndexModel]] = {
     ],
     "files": [IndexModel([("storage_path", ASCENDING)], name="path")],
     "messages": [IndexModel([("job_id", ASCENDING), ("created_at", ASCENDING)], name="job")],
+    "client_ratings": [IndexModel([("job_id", ASCENDING)], name="job", unique=True),
+                       IndexModel([("customer_id", ASCENDING)], name="customer")],
 }
 
 
@@ -119,6 +121,7 @@ def public_user(u: dict) -> dict:
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "is_owner": bool(u.get("is_owner")),
         "rating": u.get("rating", 5.0), "rating_count": u.get("rating_count", 0),
+        "client_rating": u.get("client_rating", 5.0),
         "contractor_ack": bool(u.get("independent_contractor_ack_at")),
         "has_card": bool(u.get("payment_method_id")) or (bool(u.get("is_demo")) and test_mode())}
 
@@ -422,7 +425,7 @@ class JobIn(EstimateIn):
 
 
 LIVE = {"is_deleted": {"$ne": True}}
-JOB_FIELDS = {"_id": 0, "receipt_token": 0}  # the receipt photo token never leaves the server
+JOB_FIELDS = {"_id": 0, "receipt_token": 0, "chat_read": 0}  # the receipt photo token never leaves the server
 
 
 async def geocode(address: str) -> Optional[tuple[float, float]]:
@@ -453,6 +456,7 @@ def new_job(customer: dict, body: dict, est: dict, services: dict, pos: Optional
     ts = now().isoformat()
     return {
         "id": str(uuid.uuid4()), "customer_id": customer["user_id"], "customer_name": customer.get("name"),
+        "customer_rating": customer.get("client_rating", 5.0),
         "contractor_id": None, "contractor_name": None,
         "service": body["service"], "service_label": services[body["service"]]["label"],
         "sqft": body["sqft"], "conditions": est["conditions"], "address": body["address"].strip(),
@@ -477,16 +481,48 @@ async def create_job(body: JobIn, user=Depends(current_user)):
     return job
 
 
+async def add_unread(jobs: list[dict], user_id: str) -> list[dict]:
+    """Adds `unread`: chat messages from the other person since this user last opened the chat."""
+    ids = [j["id"] for j in jobs if j.get("contractor_id")]
+    read = {d["id"]: (d.get("chat_read") or {}).get(user_id, "") async for d in
+            db.jobs.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "chat_read": 1})}
+    counts: dict[str, int] = {}
+    async for m in db.messages.find({"job_id": {"$in": ids}, "sender_id": {"$ne": user_id}},
+                                    {"_id": 0, "job_id": 1, "created_at": 1}):
+        if m["created_at"] > read.get(m["job_id"], ""):
+            counts[m["job_id"]] = counts.get(m["job_id"], 0) + 1
+    for j in jobs:
+        j["unread"] = counts.get(j["id"], 0)
+    return jobs
+
+
+def mine_query(user: dict) -> dict:
+    field = "customer_id" if user.get("role") == "customer" else "contractor_id"
+    return {field: user["id"], **LIVE}
+
+
 @api.get("/jobs/mine")
 async def my_jobs(user=Depends(current_user)):
-    field = "customer_id" if user.get("role") == "customer" else "contractor_id"
-    return await db.jobs.find({field: user["id"], **LIVE}, JOB_FIELDS).sort("created_at", -1).to_list(200)
+    jobs = await db.jobs.find(mine_query(user), JOB_FIELDS).sort("created_at", -1).to_list(200)
+    return await add_unread(jobs, user["id"])
+
+
+@api.get("/chat/unread")
+async def chat_unread(user=Depends(current_user)):
+    jobs = await db.jobs.find({**mine_query(user), "contractor_id": {"$ne": None}}, {"_id": 0, "id": 1, "contractor_id": 1}).to_list(200)
+    return {"count": sum(j["unread"] for j in await add_unread(jobs, user["id"]))}
+
+
+def not_reserved_for_others(user_id: str) -> dict:
+    """A re-booked job is offered to the client's chosen contractor first, then to everyone."""
+    return {"$or": [{"reserved_until": None}, {"reserved_until": {"$lt": now().isoformat()}},
+                    {"preferred_contractor_id": user_id}]}
 
 
 @api.get("/jobs/open")
 async def open_jobs(service: Optional[str] = None, user=Depends(current_user)):
     require_contractor(user)
-    q = {"status": "open", "customer_id": {"$ne": user["id"]}, **LIVE}
+    q = {"status": "open", "customer_id": {"$ne": user["id"]}, **not_reserved_for_others(user["id"]), **LIVE}
     if service:
         q["service"] = service
     return await db.jobs.find(q, JOB_FIELDS).sort("created_at", -1).to_list(200)
@@ -497,7 +533,54 @@ async def job_detail(job_id: str, user=Depends(current_user)):
     job = await get_job(job_id)
     if not can_view(job, user):
         raise HTTPException(404, "Job not found")
+    await add_unread([job], user["id"])
+    if job.get("contractor_id") == user["id"]:  # only the contractor sees their own rating of the client
+        job["client_rated"] = await db.client_ratings.find_one({"job_id": job_id}, {"_id": 0, "stars": 1, "comment": 1})
     return job
+
+
+# ---------------------------------------------------------------- book again / weekly repeat
+async def book_again(job: dict, weekly: bool) -> dict:
+    """Copy a finished job at today's prices, offered to the same contractor first for 24 hours."""
+    customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
+    await card_for(customer)
+    services = (await get_pricing())["services"]
+    est = estimate(services, job["service"], job["sqft"], job["conditions"])
+    pos = (job["lat"], job["lng"]) if job.get("lat") is not None else None
+    new = new_job(customer, {**{k: job[k] for k in ("service", "sqft", "address", "notes")},
+                             "scheduled_for": "In about a week (weekly repeat)" if weekly else ""}, est, services, pos)
+    new.update({"preferred_contractor_id": job["contractor_id"], "preferred_contractor_name": job.get("contractor_name"),
+                "reserved_until": (now() + timedelta(hours=24)).isoformat(),
+                "repeat": "weekly" if weekly else None, "rebooked_from": job["id"]})
+    # Mark the old job first so a double tap can't book twice.
+    await transition(job["id"], {"rebooked_to": {"$exists": False}}, {"rebooked_to": new["id"]})
+    await db.jobs.insert_one(new.copy())
+    return new
+
+
+class RebookIn(BaseModel):
+    weekly: bool = False
+
+
+@api.post("/jobs/{job_id}/rebook")
+async def rebook_job(job_id: str, body: RebookIn, user=Depends(current_user)):
+    job = await get_job(job_id)
+    if job["customer_id"] != user["id"]:
+        raise HTTPException(404, "Job not found")
+    if job["status"] not in ("completed", "paid"):
+        raise HTTPException(400, "You can book again once the job is finished")
+    if job.get("rebooked_to"):
+        raise HTTPException(409, "You already booked this again")
+    return await book_again(job, body.weekly)
+
+
+@api.post("/jobs/{job_id}/repeat")
+async def set_repeat(job_id: str, body: RebookIn, user=Depends(current_user)):
+    job = await get_job(job_id)
+    if job["customer_id"] != user["id"]:
+        raise HTTPException(404, "Job not found")
+    return await transition(job_id, {"status": {"$in": ["open", "accepted", "in_progress"]}},
+                            {"repeat": "weekly" if body.weekly else None})
 
 
 async def transition(job_id: str, expect: dict, changes: dict, status: Optional[str] = None) -> dict:
@@ -532,7 +615,16 @@ async def assign_job(job_id: str, contractor: dict) -> dict:
 @api.post("/jobs/{job_id}/accept")
 async def accept_job(job_id: str, user=Depends(current_user)):
     require_contractor(user)
+    reserved = await db.jobs.find_one({"id": job_id, **not_reserved_for_others(user["id"])}, {"_id": 0, "id": 1})
+    if not reserved:
+        raise HTTPException(409, "This job is reserved for another contractor right now")
     return await assign_job(job_id, user)
+
+
+async def refresh_client_rating(customer_id: str) -> None:
+    stars = [r["stars"] async for r in db.client_ratings.find({"customer_id": customer_id}, {"_id": 0, "stars": 1})]
+    await db.users.update_one({"user_id": customer_id}, {"$set": {
+        "client_rating": round(sum(stars) / len(stars), 2) if stars else 5.0, "client_rating_count": len(stars)}})
 
 
 # ---------------------------------------------------------------- ratings + disputes
@@ -563,6 +655,23 @@ async def rate_job(job_id: str, body: RatingIn, user=Depends(current_user)):
 
 class DisputeIn(BaseModel):
     reason: str = Field(min_length=10, max_length=1000)
+
+
+@api.post("/jobs/{job_id}/rate-client")
+async def rate_client(job_id: str, body: RatingIn, user=Depends(current_user)):
+    """Contractor rates the client. Kept off the job itself so the client never sees it; the office does."""
+    job = await get_job(job_id)
+    assigned(job, user)
+    if job["status"] not in ("completed", "paid"):
+        raise HTTPException(400, "You can rate the client once the job is finished")
+    res = await db.client_ratings.update_one({"job_id": job_id}, {"$setOnInsert": {
+        "job_id": job_id, "customer_id": job["customer_id"], "contractor_id": user["id"],
+        "contractor_name": user.get("name"), "stars": body.stars, "comment": body.comment.strip(),
+        "at": now().isoformat()}}, upsert=True)
+    if not res.upserted_id:
+        raise HTTPException(409, "You already rated this client")
+    await refresh_client_rating(job["customer_id"])
+    return {**job, "client_rated": {"stars": body.stars, "comment": body.comment.strip()}}
 
 
 @api.post("/jobs/{job_id}/dispute")
@@ -712,6 +821,11 @@ async def complete_job(job_id: str, request: Request, user=Depends(current_user)
     host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
     app.state.tasks.add(t := asyncio.create_task(send_receipt(job["id"], f"https://{host}")))
     t.add_done_callback(app.state.tasks.discard)
+    if job.get("repeat") == "weekly":  # weekly repeat: post next week's visit for the same contractor
+        try:
+            job["rebooked_to"] = (await book_again(job, True))["id"]
+        except HTTPException as e:
+            logger.warning("weekly repeat for job %s not booked: %s", job_id, e.detail)
     job.pop("receipt_token", None)
     return job
 
@@ -773,7 +887,10 @@ def chat_party(job: dict, user: dict, write: bool = False) -> None:
 
 @api.get("/jobs/{job_id}/messages")
 async def list_messages(job_id: str, user=Depends(current_user)):
-    chat_party(await get_job(job_id), user)
+    job = await get_job(job_id)
+    chat_party(job, user)
+    if user["id"] in (job["customer_id"], job.get("contractor_id")):  # opening the chat marks it read
+        await db.jobs.update_one({"id": job_id}, {"$set": {f"chat_read.{user['id']}": now().isoformat()}})
     return await db.messages.find({"job_id": job_id}, {"_id": 0}).sort("created_at", 1).to_list(500)
 
 
@@ -963,6 +1080,10 @@ async def owner_overview(user=Depends(current_user)):
                                 "rating": p.get("rating", 5.0), "rating_count": p.get("rating_count", 0)}
                                for p in people), key=lambda p: (order[p["vetting_status"]], -p["rating"])),
         "jobs": jobs,
+        "clients": [{**{k: c.get(k) for k in ("user_id", "name", "email", "client_rating", "client_rating_count")},
+                     "comments": await db.client_ratings.find({"customer_id": c["user_id"]}, {"_id": 0, "stars": 1, "comment": 1, "contractor_name": 1})
+                     .sort("at", -1).to_list(3)}
+                    for c in await db.users.find({"client_rating_count": {"$gt": 0}}, {"_id": 0}).sort("client_rating", 1).to_list(200)],
         "disputes": [j for j in jobs if (j.get("dispute") or {}).get("status") == "open"],
         "pricing": await get_pricing(),
         "sample_jobs": await db.jobs.count_documents({"is_demo": True, **LIVE}),

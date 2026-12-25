@@ -101,6 +101,14 @@ export type Job = {
   refund_status?: string;
   rating?: { stars: number; comment: string; at: string };
   dispute?: { reason: string; status: "open" | "upheld" | "rejected"; at: string };
+  unread?: number;
+  repeat?: "weekly" | null;
+  rebooked_to?: string;
+  preferred_contractor_id?: string | null;
+  preferred_contractor_name?: string | null;
+  reserved_until?: string | null;
+  customer_rating?: number;
+  client_rated?: { stars: number; comment: string } | null;
   created_at: string;
   history: { status: string; at: string }[];
 };

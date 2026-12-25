@@ -46,3 +46,10 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
   with before/after photos served from `/api/receipts/{token}/{kind}`
 - Bank payouts: code path ready (Connect account onboarding + transfers); blocked until the owner
   claims the Stripe sandbox and enables Connect in the Stripe dashboard
+
+## Added (iteration 4)
+- Chat alerts: unread count on job cards, job chat button and a red badge on the Jobs tab (15s poll)
+- Book again: one tap on a finished job re-posts it at today's price, reserved 24h for the same contractor;
+  "Repeat every week" auto-books the next visit each time one is completed (stop anytime)
+- Contractors rate clients (hidden from clients); office dashboard "Clients" tab, lowest first
+- Not done: automatic snowfall detection (no weather data); bank payouts still blocked on Stripe Connect

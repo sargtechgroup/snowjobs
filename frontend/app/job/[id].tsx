@@ -1,7 +1,7 @@
 import Ionicons from "@react-native-vector-icons/ionicons";
 import type { ImagePickerAsset } from "expo-image-picker";
-import { useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useEffect, useState } from "react";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
+import React, { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -39,6 +39,21 @@ export default function JobDetail() {
   const [stars, setStars] = useState(5);
   const [comment, setComment] = useState("");
   const [reason, setReason] = useState("");
+  const [clientStars, setClientStars] = useState(5);
+  const [clientComment, setClientComment] = useState("");
+
+  const rebook = async (weekly: boolean) => {
+    setBusy(weekly ? "rebook-weekly" : "rebook");
+    try {
+      const next = await api<Job>(`/jobs/${id}/rebook`, { body: { weekly } });
+      toast(weekly ? "Weekly visits booked" : "Booked again", "success");
+      router.push(`/job/${next.id}`);
+    } catch (e: any) {
+      toast(e.message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -48,12 +63,14 @@ export default function JobDetail() {
       setError(e.message);
     }
   }, [id]);
-  useEffect(() => { load(); }, [load]);
+  useFocusEffect(useCallback(() => { load(); }, [load]));
 
   const run = async (key: string, fn: () => Promise<Job>, ok?: string) => {
     setBusy(key);
     try {
-      setJob(await fn());
+      const j = await fn();
+      // Action responses don't carry the per-viewer extras, so keep the ones already loaded.
+      setJob((p) => ({ ...j, unread: j.unread ?? p?.unread, client_rated: j.client_rated ?? p?.client_rated }));
       if (ok) toast(ok, "success");
     } catch (e: any) {
       toast(e.message, "error");
@@ -141,14 +158,57 @@ export default function JobDetail() {
           <Info icon="resize-outline" text={`${job.sqft.toLocaleString()} sq ft`} />
           {job.scheduled_for ? <Info icon="time-outline" text={job.scheduled_for} /> : null}
           {job.notes ? <Info icon="document-text-outline" text={job.notes} /> : null}
-          <Info icon="person-outline" text={isCustomer ? (job.contractor_name ? `Contractor: ${job.contractor_name} · ★ ${(job.contractor_rating ?? 5).toFixed(1)}` : "Waiting for a vetted contractor") : `Client: ${job.customer_name}`} />
+          <Info icon="person-outline" text={isCustomer ? (job.contractor_name ? `Contractor: ${job.contractor_name} · ★ ${(job.contractor_rating ?? 5).toFixed(1)}` : "Waiting for a vetted contractor") : `Client: ${job.customer_name} · ★ ${(job.customer_rating ?? 5).toFixed(1)}`} />
           {job.refund_status ? <Info icon="return-down-back-outline" text={job.refund_status === "refunded" ? "Payment refunded to the client's card." : "Refund needs attention — the office has been notified."} /> : null}
         </View>
 
         <BeforeAfter job={job} />
 
         {job.contractor_id && (isCustomer || isAssigned) && job.status !== "cancelled" ? (
-          <Button testID="job-chat-button" title={isCustomer ? "Message contractor" : "Message client"} icon="chatbubbles-outline" variant="secondary" onPress={() => router.push(`/chat/${job.id}`)} />
+          <Button testID="job-chat-button" title={`${isCustomer ? "Message contractor" : "Message client"}${job.unread ? ` (${job.unread} new)` : ""}`} icon="chatbubbles-outline" variant={job.unread ? "primary" : "secondary"} onPress={() => { setJob({ ...job, unread: 0 }); router.push(`/chat/${job.id}`); }} />
+        ) : null}
+
+        {isCustomer && job.status === "open" && job.preferred_contractor_name && job.reserved_until && job.reserved_until > new Date().toISOString() ? (
+          <Text style={styles.body} testID="job-reserved-note">Offered to {job.preferred_contractor_name} first. If they don&apos;t take it within 24 hours, it opens to all contractors.</Text>
+        ) : null}
+
+        {isCustomer && job.repeat === "weekly" && !done && job.status !== "cancelled" ? (
+          <View style={styles.card} testID="repeat-card">
+            <Text style={styles.title}>Repeats weekly</Text>
+            <Text style={styles.body}>When this visit is finished, next week&apos;s visit is booked automatically at the current price and charged when it&apos;s accepted.</Text>
+            <Button testID="repeat-stop-button" title="Stop repeating" variant="ghost" loading={busy === "repeat"} onPress={() => run("repeat", post("repeat", { weekly: false }), "Weekly repeat stopped")} />
+          </View>
+        ) : null}
+
+        {isCustomer && done ? (
+          <View style={styles.card} testID="rebook-card">
+            <Text style={styles.title}>{job.rebooked_to ? "Booked again" : `Book ${job.contractor_name ?? "them"} again`}</Text>
+            {job.rebooked_to ? (
+              <Button testID="rebook-view-button" title="View next booking" variant="secondary" onPress={() => router.push(`/job/${job.rebooked_to}`)} />
+            ) : (
+              <>
+                <Text style={styles.body}>Same place, same work, today&apos;s price. {job.contractor_name ?? "Your contractor"} gets first pick for 24 hours. Handy after the next snowfall.</Text>
+                <Button testID="rebook-once-button" title="Book again" icon="refresh" loading={busy === "rebook"} onPress={() => rebook(false)} />
+                <Button testID="rebook-weekly-button" title="Repeat every week" icon="repeat" variant="secondary" loading={busy === "rebook-weekly"} onPress={() => rebook(true)} />
+              </>
+            )}
+          </View>
+        ) : null}
+
+        {isAssigned && done ? (
+          <View style={styles.card} testID="rate-client-card">
+            <Text style={styles.title}>{job.client_rated ? "Your rating of the client" : "Rate the client"}</Text>
+            {job.client_rated ? (
+              <Stars value={job.client_rated.stars} size={24} testID="client-rated-stars" />
+            ) : (
+              <>
+                <Text style={styles.body}>Only the office sees this. It helps them spot problem customers.</Text>
+                <Stars value={clientStars} onChange={setClientStars} size={34} testID="client-star" />
+                <TextInput testID="client-comment-input" value={clientComment} onChangeText={setClientComment} multiline placeholder="Anything the office should know? (optional)" placeholderTextColor={colors.muted} style={[styles.field, styles.multi]} maxLength={500} />
+                <Button testID="client-rate-submit" title="Submit" variant="secondary" loading={busy === "rate-client"} onPress={() => run("rate-client", post("rate-client", { stars: clientStars, comment: clientComment }), "Thanks — sent to the office")} />
+              </>
+            )}
+          </View>
         ) : null}
 
         <View style={styles.card} testID="job-price-card">

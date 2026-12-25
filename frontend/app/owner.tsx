@@ -24,14 +24,16 @@ type Contractor = {
   rating_count: number;
 };
 type Svc = "snow" | "lawn" | "yard";
+type Client = { user_id: string; name: string; email: string; client_rating: number; client_rating_count: number; comments: { stars: number; comment: string; contractor_name: string }[] };
 type Overview = {
+  clients: Client[];
   contractors: Contractor[];
   jobs: Job[];
   disputes: Job[];
   pricing: { services: Record<Svc, { label: string; rate: number; minimum: number }>; updated_at: string | null };
   sample_jobs: number;
 };
-type Tab = "jobs" | "people" | "disputes" | "rates";
+type Tab = "jobs" | "people" | "clients" | "disputes" | "rates";
 
 export default function OfficeDashboard() {
   const styles = useStyles();
@@ -107,6 +109,7 @@ export default function OfficeDashboard() {
           items={[
             { key: "jobs", label: `Jobs${open.length ? ` (${open.length} open)` : ""}` },
             { key: "people", label: `Contractors${pending ? ` (${pending})` : ""}` },
+            { key: "clients", label: "Clients" },
             { key: "disputes", label: `Disputes${data?.disputes.length ? ` (${data.disputes.length})` : ""}` },
             { key: "rates", label: "Rates" },
           ]}
@@ -181,6 +184,26 @@ export default function OfficeDashboard() {
                     {c.vetting_status !== "rejected" ? <Button testID={`reject-${c.user_id}`} title={c.vetting_status === "approved" ? "Remove approval" : "Reject"} variant="ghost" style={{ flex: 1 }} loading={busy === `no-${c.user_id}`} onPress={() => act(`no-${c.user_id}`, () => api(`/owner/contractors/${c.user_id}/decision`, { body: { approve: false } }), "Contractor not approved")} /> : null}
                     {c.vetting_status !== "approved" ? <Button testID={`approve-${c.user_id}`} title="Approve" style={{ flex: 1 }} loading={busy === `ok-${c.user_id}`} onPress={() => act(`ok-${c.user_id}`, () => api(`/owner/contractors/${c.user_id}/decision`, { body: { approve: true } }), "Contractor approved")} /> : null}
                   </View>
+                </View>
+              ))}
+            </>
+          ) : null}
+
+          {tab === "clients" ? (
+            <>
+              <Text style={styles.body}>Clients rated by contractors, lowest first. Clients never see these ratings.</Text>
+              {data.clients.length === 0 ? <Text style={styles.body} testID="clients-empty">No client ratings yet. Every client starts at 5.0.</Text> : null}
+              {data.clients.map((c) => (
+                <View key={c.user_id} style={[styles.card, c.client_rating < 3.5 && { borderColor: colors.error }]} testID={`office-client-${c.user_id}`}>
+                  <View style={styles.between}>
+                    <Text style={[styles.title, { flex: 1 }]} numberOfLines={1}>{c.name}</Text>
+                    {c.client_rating < 3.5 ? <Text style={[styles.badge, { color: colors.error }]}>NEEDS REVIEW</Text> : null}
+                  </View>
+                  <View style={styles.rowC}><Stars value={c.client_rating} size={16} /><Text style={styles.body}>{c.client_rating.toFixed(1)} · {c.client_rating_count} rating{c.client_rating_count === 1 ? "" : "s"}</Text></View>
+                  <Text style={styles.body}>{c.email}</Text>
+                  {c.comments.filter((m) => m.comment).map((m, i) => (
+                    <Text key={i} style={styles.body}>★ {m.stars} · {m.contractor_name}: “{m.comment}”</Text>
+                  ))}
                 </View>
               ))}
             </>

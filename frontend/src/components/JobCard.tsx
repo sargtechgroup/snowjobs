@@ -39,6 +39,24 @@ export function JobCard({ job, index, showPayout, footer, distance }: { job: Job
               <Text style={[styles.caption, { color: colors.brandPrimary }]}>{distance < 10 ? distance.toFixed(1) : Math.round(distance)} mi</Text>
             </View>
           ) : null}
+          {job.unread ? (
+            <View style={[styles.meta, styles.unread]} testID={`job-unread-${job.id}`}>
+              <Ionicons name="chatbubble" size={12} color={colors.onError} />
+              <Text style={[styles.caption, { color: colors.onError }]}>{job.unread} new</Text>
+            </View>
+          ) : null}
+          {job.repeat === "weekly" ? (
+            <View style={styles.meta}>
+              <Ionicons name="repeat" size={14} color={colors.brandPrimary} />
+              <Text style={[styles.caption, { color: colors.brandPrimary }]}>Weekly</Text>
+            </View>
+          ) : null}
+          {job.status === "open" && job.preferred_contractor_id && showPayout ? (
+            <View style={styles.meta} testID={`job-requested-${job.id}`}>
+              <Ionicons name="heart" size={14} color={colors.error} />
+              <Text style={[styles.caption, { color: colors.onSurface }]}>Asked for you</Text>
+            </View>
+          ) : null}
           <View style={styles.meta}>
             <Ionicons name="resize-outline" size={14} color={colors.muted} />
             <Text style={styles.caption}>{job.sqft.toLocaleString()} sq ft</Text>
@@ -77,4 +95,5 @@ const useStyles = makeStyles((c) => ({
   caption: { fontFamily: font.medium, fontSize: 12, color: c.muted },
   metaRow: { flexDirection: "row", alignItems: "center", gap: space.md, flexWrap: "wrap" },
   meta: { flexDirection: "row", alignItems: "center", gap: 4 },
+  unread: { backgroundColor: c.error, borderRadius: radius.pill, paddingHorizontal: 8, height: 22 },
 }));

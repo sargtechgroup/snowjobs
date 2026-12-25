@@ -68,6 +68,7 @@ export type User = {
   vetting_status?: "pending" | "approved" | "rejected" | null;
   rating: number;
   rating_count: number;
+  posting_paused?: boolean;
 };
 
 export type JobStatus = "open" | "accepted" | "in_progress" | "completed" | "paid" | "cancelled";
@@ -102,7 +103,8 @@ export type Job = {
   rating?: { stars: number; comment: string; at: string };
   dispute?: { reason: string; status: "open" | "upheld" | "rejected"; at: string };
   unread?: number;
-  repeat?: "weekly" | null;
+  repeat?: "weekly" | "snowfall" | null;
+  offered_to?: string[];
   rebooked_to?: string;
   preferred_contractor_id?: string | null;
   preferred_contractor_name?: string | null;

@@ -12,6 +12,7 @@ import { BeforeAfter } from "@/src/components/BeforeAfter";
 import { PhotoSheet } from "@/src/components/PhotoSheet";
 import { Button, Centered, ServiceIcon, Stars, StatusChip, useToast } from "@/src/components/ui";
 import { font, radius, space } from "@/src/fonts";
+import { useSubscription } from "@/src/revenuecat";
 import { makeStyles, useTheme } from "@/src/theme";
 import { uploadForm } from "@/src/utils/upload";
 
@@ -29,6 +30,7 @@ export default function JobDetail() {
   const router = useRouter();
   const toast = useToast();
   const { user } = useAuth();
+  const { isSubscribed } = useSubscription();
   const [job, setJob] = useState<Job | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -42,11 +44,26 @@ export default function JobDetail() {
   const [clientStars, setClientStars] = useState(5);
   const [clientComment, setClientComment] = useState("");
 
-  const rebook = async (weekly: boolean) => {
-    setBusy(weekly ? "rebook-weekly" : "rebook");
+  const [favs, setFavs] = useState<string[]>([]);
+  const isFav = !!job?.contractor_id && favs.includes(job.contractor_id);
+  const toggleFav = async () => {
+    setBusy("fav");
     try {
-      const next = await api<Job>(`/jobs/${id}/rebook`, { body: { weekly } });
-      toast(weekly ? "Weekly visits booked" : "Booked again", "success");
+      const list = await api<{ user_id: string }[]>("/favorites", { body: { contractor_id: job?.contractor_id, favorite: !isFav } });
+      setFavs(list.map((f) => f.user_id));
+      toast(isFav ? "Removed from favourites" : "Added — your new jobs go to favourites first", "success");
+    } catch (e: any) {
+      toast(e.message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const rebook = async (repeat: "weekly" | null) => {
+    setBusy(repeat ? "rebook-weekly" : "rebook");
+    try {
+      const next = await api<Job>(`/jobs/${id}/rebook`, { body: { repeat } });
+      toast(repeat ? "Weekly visits booked" : "Booked again", "success");
       router.push(`/job/${next.id}`);
     } catch (e: any) {
       toast(e.message, "error");
@@ -59,6 +76,7 @@ export default function JobDetail() {
     try {
       setJob(await api<Job>(`/jobs/${id}`));
       setError(null);
+      api<{ user_id: string }[]>("/favorites").then((l) => setFavs(l.map((f) => f.user_id))).catch(() => {});
     } catch (e: any) {
       setError(e.message);
     }
@@ -172,24 +190,47 @@ export default function JobDetail() {
           <Text style={styles.body} testID="job-reserved-note">Offered to {job.preferred_contractor_name} first. If they don&apos;t take it within 24 hours, it opens to all contractors.</Text>
         ) : null}
 
-        {isCustomer && job.repeat === "weekly" && !done && job.status !== "cancelled" ? (
+        {isCustomer && job.repeat && !done && job.status !== "cancelled" ? (
           <View style={styles.card} testID="repeat-card">
-            <Text style={styles.title}>Repeats weekly</Text>
-            <Text style={styles.body}>When this visit is finished, next week&apos;s visit is booked automatically at the current price and charged when it&apos;s accepted.</Text>
-            <Button testID="repeat-stop-button" title="Stop repeating" variant="ghost" loading={busy === "repeat"} onPress={() => run("repeat", post("repeat", { weekly: false }), "Weekly repeat stopped")} />
+            <Text style={styles.title}>{job.repeat === "weekly" ? "Repeats weekly" : "Repeats after every snowfall"}</Text>
+            <Text style={styles.body}>
+              {job.repeat === "weekly"
+                ? "When this visit is finished, next week's visit is booked automatically at the current price and charged when it's accepted."
+                : "After this visit, the next one is booked automatically the next time it snows about an inch or more."}
+            </Text>
+            <Button testID="repeat-stop-button" title="Stop repeating" variant="ghost" loading={busy === "repeat"} onPress={() => run("repeat", post("repeat", { repeat: null }), "Repeat stopped")} />
           </View>
+        ) : null}
+
+        {isCustomer && job.contractor_id && job.status !== "cancelled" ? (
+          <Button
+            testID="favorite-toggle-button"
+            title={isFav ? `${job.contractor_name ?? "Contractor"} is a favourite` : `Add ${job.contractor_name ?? "contractor"} to favourites`}
+            icon={isFav ? "heart" : "heart-outline"}
+            variant="ghost"
+            loading={busy === "fav"}
+            onPress={toggleFav}
+          />
         ) : null}
 
         {isCustomer && done ? (
           <View style={styles.card} testID="rebook-card">
-            <Text style={styles.title}>{job.rebooked_to ? "Booked again" : `Book ${job.contractor_name ?? "them"} again`}</Text>
+            <Text style={styles.title}>{job.rebooked_to ? "Booked again" : job.repeat === "snowfall" ? "Auto-booking after snowfall is on" : `Book ${job.contractor_name ?? "them"} again`}</Text>
             {job.rebooked_to ? (
               <Button testID="rebook-view-button" title="View next booking" variant="secondary" onPress={() => router.push(`/job/${job.rebooked_to}`)} />
+            ) : job.repeat === "snowfall" ? (
+              <>
+                <Text style={styles.body} testID="snowfall-armed-note">We check the weather at this address every few hours. The next time it snows about an inch or more in a day, this job is booked again at the current price and offered to {job.contractor_name ?? "your contractor"} first.</Text>
+                <Button testID="snowfall-stop-button" title="Turn off" variant="ghost" loading={busy === "repeat"} onPress={() => run("repeat", post("repeat", { repeat: null }), "Snowfall booking turned off")} />
+              </>
             ) : (
               <>
-                <Text style={styles.body}>Same place, same work, today&apos;s price. {job.contractor_name ?? "Your contractor"} gets first pick for 24 hours. Handy after the next snowfall.</Text>
-                <Button testID="rebook-once-button" title="Book again" icon="refresh" loading={busy === "rebook"} onPress={() => rebook(false)} />
-                <Button testID="rebook-weekly-button" title="Repeat every week" icon="repeat" variant="secondary" loading={busy === "rebook-weekly"} onPress={() => rebook(true)} />
+                <Text style={styles.body}>Same place, same work, today&apos;s price. {job.contractor_name ?? "Your contractor"} gets first pick for 24 hours.{isSubscribed ? "" : " Automatic weekly and after-snowfall booking are part of YardHero Plus."}</Text>
+                <Button testID="rebook-once-button" title="Book again" icon="refresh" loading={busy === "rebook"} onPress={() => rebook(null)} />
+                <Button testID="rebook-weekly-button" title="Repeat every week" icon="repeat" variant="secondary" loading={busy === "rebook-weekly"} onPress={() => (isSubscribed ? rebook("weekly") : router.push("/paywall"))} />
+                {job.service === "snow" && job.lat != null ? (
+                  <Button testID="rebook-snowfall-button" title="Book after every snowfall" icon="snow" variant="secondary" loading={busy === "repeat"} onPress={() => (isSubscribed ? run("repeat", post("repeat", { repeat: "snowfall" }), "We'll book this after the next snowfall") : router.push("/paywall"))} />
+                ) : null}
               </>
             )}
           </View>

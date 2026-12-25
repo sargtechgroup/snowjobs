@@ -53,3 +53,10 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
   "Repeat every week" auto-books the next visit each time one is completed (stop anytime)
 - Contractors rate clients (hidden from clients); office dashboard "Clients" tab, lowest first
 - Not done: automatic snowfall detection (no weather data); bank payouts still blocked on Stripe Connect
+
+## Added (iteration 5)
+- Snowfall auto-booking (Open-Meteo, checked every 3h, >= 2.5 cm/day after the last visit), owner can pause
+  clients from posting, favourite contractors (new jobs offered to them first for 24h)
+- RevenueCat "YardHero Plus" (see /app/memory/revenuecat.md): early gig access for contractors,
+  weekly + snowfall auto-booking for clients; gating is client-side only
+- Extra test user: test_session_other (approved contractor user_other, has a Test Store membership)

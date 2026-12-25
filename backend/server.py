@@ -121,7 +121,7 @@ def public_user(u: dict) -> dict:
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "is_owner": bool(u.get("is_owner")),
         "rating": u.get("rating", 5.0), "rating_count": u.get("rating_count", 0),
-        "client_rating": u.get("client_rating", 5.0),
+        "client_rating": u.get("client_rating", 5.0), "posting_paused": bool(u.get("posting_paused")),
         "contractor_ack": bool(u.get("independent_contractor_ack_at")),
         "has_card": bool(u.get("payment_method_id")) or (bool(u.get("is_demo")) and test_mode())}
 
@@ -473,10 +473,16 @@ def new_job(customer: dict, body: dict, est: dict, services: dict, pos: Optional
 @api.post("/jobs")
 async def create_job(body: JobIn, user=Depends(current_user)):
     require_role(user, "customer")
+    can_post(user)
     await card_for(user)  # a card must be on file: it is charged when a contractor accepts
     services = (await get_pricing())["services"]
     est = estimate(services, body.service, body.sqft, body.conditions)
     job = new_job(user, body.model_dump(), est, services, await geocode(body.address))
+    favs = await db.users.find({"user_id": {"$in": user.get("favorite_contractors") or []}, "vetting_status": "approved"},
+                               {"_id": 0, "user_id": 1}).to_list(100)
+    if favs:  # favourites get first pick for 24 hours
+        job.update({"offered_to": [f["user_id"] for f in favs], "preferred_contractor_name": "your favourite contractors",
+                    "reserved_until": (now() + timedelta(hours=24)).isoformat()})
     await db.jobs.insert_one(job.copy())
     return job
 
@@ -516,7 +522,7 @@ async def chat_unread(user=Depends(current_user)):
 def not_reserved_for_others(user_id: str) -> dict:
     """A re-booked job is offered to the client's chosen contractor first, then to everyone."""
     return {"$or": [{"reserved_until": None}, {"reserved_until": {"$lt": now().isoformat()}},
-                    {"preferred_contractor_id": user_id}]}
+                    {"preferred_contractor_id": user_id}, {"offered_to": user_id}]}
 
 
 @api.get("/jobs/open")
@@ -539,27 +545,36 @@ async def job_detail(job_id: str, user=Depends(current_user)):
     return job
 
 
-# ---------------------------------------------------------------- book again / weekly repeat
-async def book_again(job: dict, weekly: bool) -> dict:
+# ---------------------------------------------------------------- book again / weekly + snowfall repeat
+SCHEDULE_NOTE = {"weekly": "In about a week (weekly repeat)", "snowfall": "After the snowfall (auto-booked)", None: ""}
+
+
+def can_post(customer: dict) -> None:
+    if customer.get("posting_paused"):
+        raise HTTPException(403, "Your account is paused while the office reviews it. Please contact the office.")
+
+
+async def book_again(job: dict, repeat: Optional[str]) -> dict:
     """Copy a finished job at today's prices, offered to the same contractor first for 24 hours."""
     customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
+    can_post(customer)
     await card_for(customer)
     services = (await get_pricing())["services"]
     est = estimate(services, job["service"], job["sqft"], job["conditions"])
     pos = (job["lat"], job["lng"]) if job.get("lat") is not None else None
     new = new_job(customer, {**{k: job[k] for k in ("service", "sqft", "address", "notes")},
-                             "scheduled_for": "In about a week (weekly repeat)" if weekly else ""}, est, services, pos)
-    new.update({"preferred_contractor_id": job["contractor_id"], "preferred_contractor_name": job.get("contractor_name"),
+                             "scheduled_for": SCHEDULE_NOTE[repeat]}, est, services, pos)
+    new.update({"offered_to": [job["contractor_id"]], "preferred_contractor_name": job.get("contractor_name"),
                 "reserved_until": (now() + timedelta(hours=24)).isoformat(),
-                "repeat": "weekly" if weekly else None, "rebooked_from": job["id"]})
-    # Mark the old job first so a double tap can't book twice.
+                "repeat": repeat, "rebooked_from": job["id"]})
+    # Mark the old job first so a double tap (or two snow checks) can't book twice.
     await transition(job["id"], {"rebooked_to": {"$exists": False}}, {"rebooked_to": new["id"]})
     await db.jobs.insert_one(new.copy())
     return new
 
 
 class RebookIn(BaseModel):
-    weekly: bool = False
+    repeat: Optional[Literal["weekly", "snowfall"]] = None
 
 
 @api.post("/jobs/{job_id}/rebook")
@@ -571,16 +586,90 @@ async def rebook_job(job_id: str, body: RebookIn, user=Depends(current_user)):
         raise HTTPException(400, "You can book again once the job is finished")
     if job.get("rebooked_to"):
         raise HTTPException(409, "You already booked this again")
-    return await book_again(job, body.weekly)
+    return await book_again(job, body.repeat)
 
 
 @api.post("/jobs/{job_id}/repeat")
 async def set_repeat(job_id: str, body: RebookIn, user=Depends(current_user)):
+    """Turn a repeat on or off. 'snowfall' on a finished snow job arms it: the next visit is booked
+    automatically after the next snowfall (see snow_check)."""
     job = await get_job(job_id)
     if job["customer_id"] != user["id"]:
         raise HTTPException(404, "Job not found")
-    return await transition(job_id, {"status": {"$in": ["open", "accepted", "in_progress"]}},
-                            {"repeat": "weekly" if body.weekly else None})
+    if body.repeat == "snowfall" and (job["service"] != "snow" or job.get("lat") is None):
+        raise HTTPException(400, "Snowfall booking needs a snow job with an address we could find on the map")
+    return await transition(job_id, {"status": {"$nin": ["cancelled"]}, "rebooked_to": {"$exists": False}},
+                            {"repeat": body.repeat})
+
+
+SNOW_CM = 2.5  # about one inch in a day counts as a snowfall
+
+
+async def snow_days(lat: float, lng: float) -> dict[str, float]:
+    """Daily snowfall in cm for the last 3 days and today (local dates), from Open-Meteo."""
+    async with httpx.AsyncClient(timeout=10) as c:
+        r = await c.get("https://api.open-meteo.com/v1/forecast", params={
+            "latitude": lat, "longitude": lng, "daily": "snowfall_sum", "past_days": 3, "forecast_days": 1,
+            "timezone": "auto"})
+    d = r.json()["daily"]
+    return {day: cm or 0.0 for day, cm in zip(d["time"], d["snowfall_sum"])}
+
+
+async def snow_check() -> int:
+    """Book the next visit for every finished snow job set to repeat after snowfall, if it snowed since."""
+    booked = 0
+    armed = await db.jobs.find({"repeat": "snowfall", "status": {"$in": ["completed", "paid"]},
+                                "rebooked_to": {"$exists": False}, "lat": {"$ne": None}, **LIVE}, JOB_FIELDS).to_list(500)
+    for job in armed:
+        try:
+            done = (job.get("completed_at") or job["updated_at"])[:10]
+            days = await snow_days(job["lat"], job["lng"])
+            if any(day > done and cm >= SNOW_CM for day, cm in days.items()):
+                await book_again(job, "snowfall")
+                booked += 1
+        except Exception as exc:  # noqa: BLE001 - one bad address or a weather outage must not stop the rest
+            logger.warning("snow check for job %s: %s", job["id"], getattr(exc, "detail", exc))
+    return booked
+
+
+async def snow_loop() -> None:
+    await asyncio.sleep(60)
+    while True:
+        try:
+            n = await snow_check()
+            if n:
+                logger.info("snow check booked %s job(s)", n)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("snow check failed: %s", exc)
+        await asyncio.sleep(3 * 3600)
+
+
+# ---------------------------------------------------------------- favourite contractors
+class FavoriteIn(BaseModel):
+    contractor_id: str
+    favorite: bool
+
+
+async def favorites_of(user: dict) -> list[dict]:
+    ids = user.get("favorite_contractors") or []
+    people = await db.users.find({"user_id": {"$in": ids}}, {"_id": 0}).to_list(100)
+    return [{"user_id": p["user_id"], "name": p.get("name"), "rating": p.get("rating", 5.0)} for p in people]
+
+
+@api.get("/favorites")
+async def list_favorites(user=Depends(current_user)):
+    return await favorites_of(user)
+
+
+@api.post("/favorites")
+async def set_favorite(body: FavoriteIn, user=Depends(current_user)):
+    if body.favorite:  # only someone who has actually worked for this client
+        worked = await db.jobs.find_one({"customer_id": user["id"], "contractor_id": body.contractor_id, **LIVE}, {"_id": 0, "id": 1})
+        if not worked:
+            raise HTTPException(404, "Contractor not found")
+    op = "$addToSet" if body.favorite else "$pull"
+    await db.users.update_one({"user_id": user["id"]}, {op: {"favorite_contractors": body.contractor_id}})
+    return await favorites_of(await db.users.find_one({"user_id": user["id"]}, {"_id": 0}))
 
 
 async def transition(job_id: str, expect: dict, changes: dict, status: Optional[str] = None) -> dict:
@@ -823,7 +912,7 @@ async def complete_job(job_id: str, request: Request, user=Depends(current_user)
     t.add_done_callback(app.state.tasks.discard)
     if job.get("repeat") == "weekly":  # weekly repeat: post next week's visit for the same contractor
         try:
-            job["rebooked_to"] = (await book_again(job, True))["id"]
+            job["rebooked_to"] = (await book_again(job, "weekly"))["id"]
         except HTTPException as e:
             logger.warning("weekly repeat for job %s not booked: %s", job_id, e.detail)
     job.pop("receipt_token", None)
@@ -1081,9 +1170,10 @@ async def owner_overview(user=Depends(current_user)):
                                for p in people), key=lambda p: (order[p["vetting_status"]], -p["rating"])),
         "jobs": jobs,
         "clients": [{**{k: c.get(k) for k in ("user_id", "name", "email", "client_rating", "client_rating_count")},
+                     "posting_paused": bool(c.get("posting_paused")),
                      "comments": await db.client_ratings.find({"customer_id": c["user_id"]}, {"_id": 0, "stars": 1, "comment": 1, "contractor_name": 1})
                      .sort("at", -1).to_list(3)}
-                    for c in await db.users.find({"client_rating_count": {"$gt": 0}}, {"_id": 0}).sort("client_rating", 1).to_list(200)],
+                    for c in await db.users.find({"$or": [{"client_rating_count": {"$gt": 0}}, {"posting_paused": True}]}, {"_id": 0}).sort("client_rating", 1).to_list(200)],
         "disputes": [j for j in jobs if (j.get("dispute") or {}).get("status") == "open"],
         "pricing": await get_pricing(),
         "sample_jobs": await db.jobs.count_documents({"is_demo": True, **LIVE}),
@@ -1104,6 +1194,27 @@ async def vet_contractor(user_id: str, body: DecisionIn, user=Depends(current_us
     if not res.matched_count:
         raise HTTPException(404, "Application not found")
     return {"ok": True}
+
+
+class PauseIn(BaseModel):
+    paused: bool
+
+
+@api.post("/owner/clients/{user_id}/pause")
+async def pause_client(user_id: str, body: PauseIn, user=Depends(current_user)):
+    """Paused clients can't post or re-book jobs (their running jobs carry on) until the office un-pauses them."""
+    require_owner(user)
+    res = await db.users.update_one({"user_id": user_id}, {"$set": {
+        "posting_paused": body.paused, "posting_paused_at": now().isoformat(), "posting_paused_by": user["id"]}})
+    if not res.matched_count:
+        raise HTTPException(404, "Client not found")
+    return {"ok": True}
+
+
+@api.post("/owner/snow-check")
+async def owner_snow_check(user=Depends(current_user)):
+    require_owner(user)
+    return {"booked": await snow_check()}
 
 
 class AssignIn(BaseModel):
@@ -1208,12 +1319,14 @@ app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origin_regex=".
 @app.on_event("startup")
 async def start_index_build():
     app.state.tasks = set()
+    app.state.snow_task = asyncio.create_task(snow_loop())
     app.state.index_task = asyncio.create_task(boot())
 
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
     app.state.index_task.cancel()
+    app.state.snow_task.cancel()
     with suppress(asyncio.CancelledError):
         await app.state.index_task
     client.close()

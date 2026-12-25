@@ -106,6 +106,12 @@ export default function PostScreen() {
     <View style={styles.root} testID="post-screen">
       <Header title="Post a job" subtitle="Instant estimate, before & after proof" />
       <KeyboardAwareScrollView bottomOffset={130} contentContainerStyle={{ padding: space.lg, gap: space.xl, paddingBottom: space.xl }}>
+        {user?.posting_paused ? (
+          <View style={[styles.breakdown, { borderColor: colors.error }]} testID="posting-paused-banner">
+            <Text style={styles.label}>Your account is paused</Text>
+            <Text style={styles.hint}>The office is reviewing your account, so you can&apos;t post new jobs right now. Jobs already under way carry on as normal. Please contact the office.</Text>
+          </View>
+        ) : null}
         <View style={styles.section}>
           <Text style={styles.label}>Service</Text>
           <View style={styles.serviceRow}>
@@ -190,7 +196,7 @@ export default function PostScreen() {
           {estLoading && !est ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={styles.estValue} testID="estimate-total">{est ? money(est.total) : "—"}</Text>}
         </View>
         {user?.has_card ? (
-          <Button testID="post-job-submit-button" title="Request job" onPress={submit} loading={saving} disabled={!est} style={{ paddingHorizontal: space.xl }} />
+          <Button testID="post-job-submit-button" title="Request job" onPress={submit} loading={saving} disabled={!est || !!user?.posting_paused} style={{ paddingHorizontal: space.xl }} />
         ) : (
           <Button testID="post-add-card-button" title="Add card to post" icon="card" onPress={addCard} loading={saving} />
         )}

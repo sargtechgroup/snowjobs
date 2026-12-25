@@ -45,13 +45,13 @@ export function JobCard({ job, index, showPayout, footer, distance }: { job: Job
               <Text style={[styles.caption, { color: colors.onError }]}>{job.unread} new</Text>
             </View>
           ) : null}
-          {job.repeat === "weekly" ? (
+          {job.repeat ? (
             <View style={styles.meta}>
               <Ionicons name="repeat" size={14} color={colors.brandPrimary} />
-              <Text style={[styles.caption, { color: colors.brandPrimary }]}>Weekly</Text>
+              <Text style={[styles.caption, { color: colors.brandPrimary }]}>{job.repeat === "weekly" ? "Weekly" : "After snowfall"}</Text>
             </View>
           ) : null}
-          {job.status === "open" && job.preferred_contractor_id && showPayout ? (
+          {job.status === "open" && showPayout && (job.offered_to?.length || job.preferred_contractor_id) && (job.reserved_until ?? "") > new Date().toISOString() ? (
             <View style={styles.meta} testID={`job-requested-${job.id}`}>
               <Ionicons name="heart" size={14} color={colors.error} />
               <Text style={[styles.caption, { color: colors.onSurface }]}>Asked for you</Text>

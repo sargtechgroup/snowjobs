@@ -2,8 +2,11 @@ import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
+import Purchases from "react-native-purchases";
 
 import { api, BACKEND, Role, setToken, setUnauthorizedHandler, TOKEN_KEY, User } from "@/src/api";
+import { queryClient } from "@/src/query-client";
+import { rcEnabled } from "@/src/revenuecat";
 import { storage } from "@/src/utils/storage";
 
 WebBrowser.maybeCompleteAuthSession();
@@ -17,6 +20,7 @@ type Ctx = {
   refresh: () => Promise<void>;
   setUser: (u: User) => void;
   error: string | null;
+  purchaseIdentityError: string | null;
   busy: boolean;
 };
 
@@ -42,6 +46,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => setUnauthorizedHandler(clear), [clear]);
+
+  // Bind store purchases to the signed-in account (and unbind on sign-out).
+  const rcIdentityRef = useRef<string | null>(null);
+  const [purchaseIdentityError, setPurchaseIdentityError] = useState<string | null>(null);
+  const userId = user?.user_id;
+  useEffect(() => {
+    if (!rcEnabled) return;
+    (async () => {
+      try {
+        if (userId && rcIdentityRef.current !== userId) {
+          const { customerInfo } = await Purchases.logIn(userId);
+          rcIdentityRef.current = userId;
+          queryClient.setQueryData(["revenuecat", "app-user-id"], await Purchases.getAppUserID());
+          queryClient.setQueryData(["revenuecat", "customer-info"], customerInfo);
+          setPurchaseIdentityError(null);
+        } else if (!userId && rcIdentityRef.current) {
+          await Purchases.logOut();
+          rcIdentityRef.current = null;
+          queryClient.invalidateQueries({ queryKey: ["revenuecat"] });
+        }
+      } catch (e) {
+        setPurchaseIdentityError(String(e));
+      }
+    })();
+  }, [userId]);
 
   const exchange = useCallback(async (sessionId: string) => {
     if (sent.current.has(sessionId)) return true;
@@ -150,7 +179,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, signIn, signOut, refresh, setUser: setUserState, error, busy, wantRole, setWantRole }}>
+    <AuthContext.Provider value={{ user, signIn, signOut, refresh, setUser: setUserState, error, purchaseIdentityError, busy, wantRole, setWantRole }}>
       {children}
     </AuthContext.Provider>
   );

@@ -24,7 +24,7 @@ type Contractor = {
   rating_count: number;
 };
 type Svc = "snow" | "lawn" | "yard";
-type Client = { user_id: string; name: string; email: string; client_rating: number; client_rating_count: number; comments: { stars: number; comment: string; contractor_name: string }[] };
+type Client = { user_id: string; name: string; email: string; client_rating: number; client_rating_count: number; posting_paused: boolean; comments: { stars: number; comment: string; contractor_name: string }[] };
 type Overview = {
   clients: Client[];
   contractors: Contractor[];
@@ -204,6 +204,14 @@ export default function OfficeDashboard() {
                   {c.comments.filter((m) => m.comment).map((m, i) => (
                     <Text key={i} style={styles.body}>★ {m.stars} · {m.contractor_name}: “{m.comment}”</Text>
                   ))}
+                  {c.posting_paused ? <Text style={[styles.badge, { color: colors.error }]} testID={`client-paused-${c.user_id}`}>PAUSED — CAN&apos;T POST NEW JOBS</Text> : null}
+                  <Button
+                    testID={`client-pause-${c.user_id}`}
+                    title={c.posting_paused ? "Allow posting again" : "Pause new jobs"}
+                    variant={c.posting_paused ? "primary" : "ghost"}
+                    loading={busy === `pause-${c.user_id}`}
+                    onPress={() => act(`pause-${c.user_id}`, () => api(`/owner/clients/${c.user_id}/pause`, { body: { paused: !c.posting_paused } }), c.posting_paused ? "Client can post again" : "Client paused")}
+                  />
                 </View>
               ))}
             </>

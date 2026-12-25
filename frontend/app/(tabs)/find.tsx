@@ -1,6 +1,6 @@
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, FlatList, RefreshControl, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, Job, money } from "@/src/api";
@@ -14,7 +14,10 @@ import { JobCard } from "@/src/components/JobCard";
 import { Button, Centered, EmptyState, useToast } from "@/src/components/ui";
 import { font, space } from "@/src/fonts";
 import { usesNativeTabs } from "@/src/navigation";
+import { useSubscription } from "@/src/revenuecat";
 import { useTheme } from "@/src/theme";
+
+const EARLY_MS = 30 * 60 * 1000;
 
 type F = "" | "snow" | "lawn" | "yard";
 
@@ -25,15 +28,18 @@ export default function FindScreen() {
   const router = useRouter();
   const { user, refresh } = useAuth();
   const approved = user?.vetting_status === "approved";
+  const { isSubscribed } = useSubscription();
   const [jobs, setJobs] = useState<Job[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<F>("");
   const [refreshing, setRefreshing] = useState(false);
+  const [cutoff, setCutoff] = useState("");
   const [accepting, setAccepting] = useState<string | null>(null);
 
   const load = useCallback(async (f: F) => {
     try {
       setJobs(await api<Job[]>(`/jobs/open${f ? `?service=${f}` : ""}`));
+      setCutoff(new Date(Date.now() - EARLY_MS).toISOString());
       setError(null);
     } catch (e: any) {
       setError(e.message);
@@ -64,10 +70,13 @@ export default function FindScreen() {
 
   const [coords, setCoords] = useState<Coords | null>(null);
   const dist = (j: Job) => (coords && j.lat != null && j.lng != null ? milesBetween(coords, { lat: j.lat, lng: j.lng }) : undefined);
-  const sorted = coords ? [...(jobs ?? [])].sort((a, b) => (dist(a) ?? Infinity) - (dist(b) ?? Infinity)) : jobs ?? [];
+  // YardHero Plus: members see gigs as soon as they're posted; everyone else 30 minutes later.
+  const early = isSubscribed ? [] : (jobs ?? []).filter((j) => !!cutoff && j.created_at > cutoff && !j.offered_to?.includes(user?.user_id ?? ""));
+  const visible = (jobs ?? []).filter((j) => !early.includes(j));
+  const sorted = coords ? [...visible].sort((a, b) => (dist(a) ?? Infinity) - (dist(b) ?? Infinity)) : visible;
 
+  const pins = visible.filter((j) => j.lat != null && j.lng != null).map((j) => ({ id: j.id, lat: j.lat as number, lng: j.lng as number, label: `${j.service_label} · ${money(j.contractor_share)} payout` }));
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
-  const pins = (jobs ?? []).filter((j) => j.lat != null && j.lng != null).map((j) => ({ id: j.id, lat: j.lat as number, lng: j.lng as number, label: `${j.service_label} · ${money(j.contractor_share)} payout` }));
 
   if (user?.vetting_status !== "approved") {
     return (
@@ -115,6 +124,12 @@ export default function FindScreen() {
           ListHeaderComponent={
             <View style={{ gap: space.md }}>
               {pins.length ? <JobsMap pins={pins} onSelect={openJob} /> : null}
+              {early.length ? (
+                <Pressable testID="early-access-banner" onPress={() => router.push("/paywall")} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, padding: space.md, borderRadius: 12, backgroundColor: colors.brandSecondary }}>
+                  <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 13, color: colors.onBrandSecondary }}>{early.length} new gig{early.length > 1 ? "s" : ""} just posted. Plus members see them now; you&apos;ll see them within 30 minutes.</Text>
+                  <Text style={{ fontFamily: font.bold, fontSize: 13, color: colors.brandPrimary }}>Get Plus</Text>
+                </Pressable>
+              ) : null}
               {jobs?.length ? <NearbyToggle coords={coords} onCoords={setCoords} /> : null}
             </View>
           }

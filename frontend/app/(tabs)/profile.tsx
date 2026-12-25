@@ -6,7 +6,7 @@ import { Share, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, User } from "@/src/api";
+import { api, BACKEND, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { setupCard } from "@/src/card";
 import { Header } from "@/src/components/Header";
@@ -40,7 +40,7 @@ export default function Profile() {
   useFocusEffect(loadRewards);
   const shareCode = async () => {
     try {
-      await Share.share({ message: `Join me on YardHero for snow, lawn and yard work. Add my invite code ${rewards?.referral.code} in your Profile after you sign up.` });
+      await Share.share({ message: `Join me on YardHero for snow, lawn and yard work. Sign up with my link and get ${rewards?.referral.pct}% off your first job: ${BACKEND}/login?invite=${rewards?.referral.code} (or add code ${rewards?.referral.code} in your Profile).` });
     } catch {
       toast(`Your code is ${rewards?.referral.code}`, "success");
     }
@@ -161,9 +161,9 @@ export default function Profile() {
         {!isPro && rewards ? (
           <View style={[styles.row, { flexDirection: "column" }]} testID="referral-card">
             <Text style={styles.rowTitle}>Invite a neighbour, get {rewards.referral.pct}% off</Text>
-            <Text style={styles.email}>Share your code. When a neighbour you invited finishes their first job, your next job is {rewards.referral.pct}% off.</Text>
+            <Text style={styles.email}>Share your link. Your neighbour gets {rewards.referral.pct}% off their first job, and when they finish it, your next job is {rewards.referral.pct}% off too.</Text>
             <Text style={styles.code} selectable testID="referral-code">{rewards.referral.code}</Text>
-            <Button testID="referral-share-button" title="Share my invite code" icon="share-outline" variant="secondary" onPress={shareCode} />
+            <Button testID="referral-share-button" title="Share my invite link" icon="share-outline" variant="secondary" onPress={shareCode} />
             <Text style={styles.email} testID="referral-stats">
               {rewards.referral.invited} invited · {rewards.referral.earned} finished a first job · {rewards.referral.credits} discount{rewards.referral.credits === 1 ? "" : "s"} waiting
             </Text>

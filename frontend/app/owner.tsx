@@ -32,8 +32,10 @@ type Overview = {
   disputes: Job[];
   pricing: { services: Record<Svc, { label: string; rate: number; minimum: number }>; conditions: Record<string, { label: string; pct: number }>; surge: { multiplier: number; until: string; note: string } | null; updated_at: string | null };
   sample_jobs: number;
+  rewards: { kind: "loyalty" | "referral" | "welcome"; jobs: number; cost: number }[];
   auto_surge: { enabled: boolean; min_inches: number; multiplier: number; hours: number; last_day?: string; last_inches?: number };
 };
+const REWARD_LABEL = { loyalty: "Loyalty (every 5th job)", referral: "Invited a neighbour", welcome: "Welcome (invited neighbour)" };
 type Tab = "jobs" | "people" | "clients" | "disputes" | "rates";
 
 export default function OfficeDashboard() {
@@ -207,6 +209,21 @@ export default function OfficeDashboard() {
 
           {tab === "clients" ? (
             <>
+              <View style={styles.card} testID="rewards-report">
+                <Text style={styles.title}>Discounts given</Text>
+                {data.rewards.map((r) => (
+                  <View key={r.kind} style={styles.between} testID={`rewards-${r.kind}`}>
+                    <Text style={[styles.name, { flex: 1 }]}>{REWARD_LABEL[r.kind]}</Text>
+                    <Text style={styles.body}>{r.jobs} job{r.jobs === 1 ? "" : "s"}</Text>
+                    <Text style={[styles.name, { width: 80, textAlign: "right" }]}>{money(r.cost)}</Text>
+                  </View>
+                ))}
+                <View style={styles.between}>
+                  <Text style={[styles.title, { flex: 1 }]}>Total cost to the app</Text>
+                  <Text style={styles.title} testID="rewards-total">{money(data.rewards.reduce((t, r) => t + r.cost, 0))}</Text>
+                </View>
+                <Text style={styles.body}>Each discount is 15% off, paid from the app&apos;s 30%. Cancelled jobs are not counted.</Text>
+              </View>
               <Text style={styles.body}>Clients rated by contractors, lowest first. Clients never see these ratings.</Text>
               {data.clients.length === 0 ? <Text style={styles.body} testID="clients-empty">No client ratings yet. Every client starts at 5.0.</Text> : null}
               {data.clients.map((c) => (

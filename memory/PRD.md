@@ -86,3 +86,9 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
 - Discount carries over on approved price changes (client pays 85% of new price, contractor 70% of full)
 - Client Profile: loyalty 5-step tracker (`/api/rewards`) and neighbour invites (`/api/referral/redeem`):
   inviter gets 15% off one job when an invited new client finishes their first job; one discount per job, loyalty first
+
+## Added (iteration 11)
+- Welcome discount: invited neighbour gets 15% off first job (kind "welcome", app's share)
+- Invite links `<app url>/login?invite=CODE` (captured in src/auth.tsx, redeemed after sign-in)
+- Office "Discounts given" report (Clients tab, `rewards` in /api/owner/overview)
+- Clients no longer see the contractor's payout or the app commission (UI only; API still returns the fields)

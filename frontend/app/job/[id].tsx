@@ -147,7 +147,7 @@ export default function JobDetail() {
   const canAccept = user?.role === "contractor" && job.status === "open" && !isCustomer;
   const canAdjust = isAssigned && ["accepted", "in_progress"].includes(job.status);
   const done = ["completed", "paid"].includes(job.status);
-  const discountPct = job.estimate.loyalty_discount || job.estimate.referral_discount ? job.estimate.loyalty?.pct ?? 0 : 0;
+  const discountPct = job.estimate.discount_kind || job.estimate.loyalty_discount ? job.estimate.loyalty?.pct ?? 0 : 0;
   const newPay = Math.round((job.proposed_price ?? 0) * (100 - discountPct)) / 100;
   const charged = !["open", "cancelled"].includes(job.status);
 
@@ -272,14 +272,18 @@ export default function JobDetail() {
             <Text style={styles.title}>{job.price !== job.estimate.total ? "Agreed price" : "Total"}</Text>
             <Text style={styles.total} testID="job-price">{money(job.price)}</Text>
           </View>
+          {isCustomer ? null : (
+          <>
           <View style={styles.line}>
-            <Text style={styles.body}>{isCustomer ? "Contractor receives (70%)" : "Your payout (70%)"}</Text>
+            <Text style={styles.body}>Your payout (70%)</Text>
             <Text style={[styles.lineAmt, { color: colors.brandPrimary }]} testID="job-payout">{money(job.contractor_share)}</Text>
           </View>
           <View style={styles.line}>
             <Text style={styles.body}>{discountPct ? "App commission (after the client's discount)" : "App commission (30%)"}</Text>
             <Text style={styles.lineAmt} testID="job-commission">{money(job.platform_fee)}</Text>
           </View>
+          </>
+          )}
           <Text style={styles.body} testID="job-payment-note">
             {charged
               ? isCustomer ? "Your card was charged when the contractor accepted." : "The client has already paid for this job."

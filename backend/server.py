@@ -305,14 +305,24 @@ async def referral(user_id: str) -> dict:
     return {"invited": invited, "earned": earned, "credits": max(earned - used, 0)}
 
 
+async def welcome_ready(user_id: str) -> bool:
+    """An invited neighbour gets the discount on their first job (until one discounted job is under way or done)."""
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0, "referred_by": 1})
+    if not (u or {}).get("referred_by"):
+        return False
+    return not await db.jobs.count_documents({"customer_id": user_id, **LIVE, "$or": [
+        {"status": {"$in": ["completed", "paid"]}}, {"estimate.welcome_discount": {"$gt": 0}, "status": {"$ne": "cancelled"}}]})
+
+
 async def with_loyalty(est: dict, user_id: str) -> dict:
     """Take one discount off the client's price: the loyalty one first, otherwise an invite credit.
     The contractor's share stays 70% of the full price; the app's share pays for it."""
     est["loyalty"] = await loyalty(user_id)
-    kind = "loyalty" if est["loyalty"]["ready"] else "referral" if (await referral(user_id))["credits"] else None
+    kind = ("welcome" if await welcome_ready(user_id) else "loyalty" if est["loyalty"]["ready"]
+            else "referral" if (await referral(user_id))["credits"] else None)
     if kind:
         off = round2(est["total"] * LOYALTY_PCT)
-        label = "Loyalty discount" if kind == "loyalty" else "Neighbour invite discount"
+        label = {"welcome": "Welcome discount", "loyalty": "Loyalty discount", "referral": "Neighbour invite discount"}[kind]
         est["lines"].append({"label": f"{label} (−{est['loyalty']['pct']}%)", "amount": -off})
         est.update({f"{kind}_discount": off, "discount_kind": kind, "total": round2(est["total"] - off),
                     "platform_fee": round2(est["total"] - off - est["contractor_share"])})
@@ -353,7 +363,7 @@ async def redeem_referral(body: RedeemIn, user=Depends(current_user)):
         raise HTTPException(404, "That invite code isn't valid")
     await db.users.update_one({"user_id": user["id"], "referred_by": {"$exists": False}}, {"$set": {
         "referred_by": inviter["user_id"], "referred_at": now().isoformat()}})
-    return {"inviter_name": short_name(inviter.get("name"))}
+    return {"inviter_name": short_name(inviter.get("name")), "pct": round(LOYALTY_PCT * 100)}
 
 
 class EstimateIn(BaseModel):
@@ -1052,7 +1062,7 @@ async def price_decision(job_id: str, body: PriceDecisionIn, user=Depends(curren
     if not body.approve:
         return await transition(job_id, expect, {"proposed_price": None, "price_note": ""})
     s = split(job["proposed_price"])
-    if job["estimate"].get("loyalty_discount") or job["estimate"].get("referral_discount"):
+    if job["estimate"].get("discount_kind") or job["estimate"].get("loyalty_discount"):
         # The client's discount carries over: they pay 15% less, the contractor still gets 70% of the full new price.
         s["total"] = round2(s["total"] * (1 - LOYALTY_PCT))
         s["platform_fee"] = round2(s["total"] - s["contractor_share"])
@@ -1396,6 +1406,18 @@ async def payout_refresh(user=Depends(current_user)):
 
 
 # ---------------------------------------------------------------- owner
+async def rewards_report() -> list[dict]:
+    """Discounts given (cancelled jobs excluded) and what they cost the app: full price minus what the client paid."""
+    out = {k: {"kind": k, "jobs": 0, "cost": 0.0} for k in ("loyalty", "referral", "welcome")}
+    async for j in db.jobs.find({"status": {"$ne": "cancelled"}, **LIVE, "$or": [
+            {"estimate.discount_kind": {"$exists": True}}, {"estimate.loyalty_discount": {"$gt": 0}}]},
+            {"_id": 0, "estimate.discount_kind": 1, "price": 1, "contractor_share": 1}):
+        row = out[j["estimate"].get("discount_kind") or "loyalty"]
+        row["jobs"] += 1
+        row["cost"] = round2(row["cost"] + j["contractor_share"] / CONTRACTOR_SHARE - j["price"])
+    return list(out.values())
+
+
 @api.get("/owner/overview")
 async def owner_overview(user=Depends(current_user)):
     require_owner(user)
@@ -1415,6 +1437,7 @@ async def owner_overview(user=Depends(current_user)):
         "disputes": [j for j in jobs if (j.get("dispute") or {}).get("status") == "open"],
         "pricing": await get_pricing(),
         "auto_surge": await auto_surge_settings(),
+        "rewards": await rewards_report(),
         "sample_jobs": await db.jobs.count_documents({"is_demo": True, **LIVE}),
         "contractor_share": CONTRACTOR_SHARE,
     }

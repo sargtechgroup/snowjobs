@@ -141,6 +141,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => sub.remove();
   }, [exchange, loadExisting]);
 
+  // Invite links (…/login?invite=CODE): remember the code, then add it to the account once signed in.
+  useEffect(() => {
+    (async () => {
+      try {
+        const url = await Linking.getInitialURL();
+        const invite = url ? Linking.parse(url).queryParams?.invite : null;
+        if (typeof invite === "string" && invite) await storage.setItem("pending_invite", invite.toUpperCase());
+        if (!userId) return;
+        const code = (await storage.getItem("pending_invite", null)) as string | null;
+        if (!code) return;
+        await storage.removeItem("pending_invite");
+        await api("/referral/redeem", { body: { code } });
+      } catch {
+        // already used a code, not a new client, or an invalid code: nothing to do
+      }
+    })();
+  }, [userId]);
+
   const signIn = async (role: Role) => {
     setError(null);
     await storage.setItem("pending_role", role);

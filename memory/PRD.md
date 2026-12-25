@@ -120,3 +120,8 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
   Company name lives in `src/company.ts` (COMPANY_NAME = "Sarg Tech Group", guessed from the GitHub handle - confirm with user).
 - Postgres retried: still refused (pg_hba has no entry for 34.16.56.64, server rejects SSL). USE_POSTGRES stays false.
 - GitHub: agent must not run git remote/push; user has to use Save to GitHub.
+
+## Iteration 16
+- GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET saved; login now goes straight to Google (no hosted sign-in page, badge gone). Google accepted the
+  client, redirect URI and secret; a full login with a real Google account was not run by the agent.
+- Google still shows "to continue to <preview address>" until the user's own domain + verified branding are in place.

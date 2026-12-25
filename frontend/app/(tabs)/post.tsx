@@ -15,7 +15,7 @@ import { usesNativeTabs } from "@/src/navigation";
 import { makeStyles, useTheme } from "@/src/theme";
 
 type Service = "snow" | "lawn" | "yard";
-type Estimate = { lines: { label: string; amount: number }[]; total: number; contractor_share: number; platform_fee: number; surge: number | null };
+type Estimate = { lines: { label: string; amount: number }[]; total: number; contractor_share: number; platform_fee: number; surge: number | null; loyalty?: { ready: boolean; jobs_to_go: number; pct: number } };
 
 const SERVICES: { key: Service; label: string; icon: string }[] = [
   { key: "snow", label: "Snow", icon: "snow" },
@@ -176,6 +176,11 @@ export default function PostScreen() {
                 <Text style={styles.lineAmt}>{money(l.amount)}</Text>
               </View>
             ))}
+            {est.loyalty ? (
+              <Text style={[styles.hint, { color: colors.brandPrimary }]} testID="loyalty-note">
+                {est.loyalty.ready ? `Thank you for booking with us: ${est.loyalty.pct}% loyalty discount applied to this job.` : `${est.loyalty.jobs_to_go} more finished job${est.loyalty.jobs_to_go === 1 ? "" : "s"} until ${est.loyalty.pct}% off your next one.`}
+              </Text>
+            ) : null}
             {est.surge ? <Text style={[styles.hint, { color: colors.onSurface }]} testID="surge-notice">Storm surge is on: snow jobs cost ×{est.surge} right now because of heavy snow. It ends automatically.</Text> : null}
             <View style={styles.divider} />
             <View style={styles.lineRow}>
@@ -183,7 +188,7 @@ export default function PostScreen() {
               <Text style={styles.lineAmt} testID="estimate-contractor-share">{money(est.contractor_share)}</Text>
             </View>
             <View style={styles.lineRow}>
-              <Text style={styles.lineLabel}>App commission (30%)</Text>
+              <Text style={styles.lineLabel}>{est.loyalty?.ready ? "App commission (after your discount)" : "App commission (30%)"}</Text>
               <Text style={styles.lineAmt} testID="estimate-commission">{money(est.platform_fee)}</Text>
             </View>
             <Text style={styles.hint}>Your card is charged only when a contractor accepts the job. Cancel before work starts for a full refund.</Text>

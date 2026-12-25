@@ -275,7 +275,7 @@ export default function JobDetail() {
             <Text style={[styles.lineAmt, { color: colors.brandPrimary }]} testID="job-payout">{money(job.contractor_share)}</Text>
           </View>
           <View style={styles.line}>
-            <Text style={styles.body}>App commission (30%)</Text>
+            <Text style={styles.body}>{job.estimate.loyalty_discount ? "App commission (after loyalty discount)" : "App commission (30%)"}</Text>
             <Text style={styles.lineAmt} testID="job-commission">{money(job.platform_fee)}</Text>
           </View>
           <Text style={styles.body} testID="job-payment-note">

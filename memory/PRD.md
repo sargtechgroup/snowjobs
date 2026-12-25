@@ -76,3 +76,8 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
 - Condition surcharges ("extras") editable by the office in Rates (`PUT /api/owner/pricing` conditions)
 - Top contractor of last month badge (settings key `top_contractor`), shown to clients on job detail and to the winner in Earnings
 - Plus prices confirmed unchanged ($9.99 / $79.99, first week free)
+
+## Added (iteration 9)
+- Automatic storm surge (`/api/owner/auto-surge`: trigger inches, multiplier, hours; checked every 3h with the snow loop, once a day max)
+- Contractor surge banner on Find
+- Client loyalty: 15% off the job after every 5th finished job, taken from the app's share (contractor keeps 70% of full price)

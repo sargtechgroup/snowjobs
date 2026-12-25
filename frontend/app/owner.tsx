@@ -32,6 +32,7 @@ type Overview = {
   disputes: Job[];
   pricing: { services: Record<Svc, { label: string; rate: number; minimum: number }>; conditions: Record<string, { label: string; pct: number }>; surge: { multiplier: number; until: string; note: string } | null; updated_at: string | null };
   sample_jobs: number;
+  auto_surge: { enabled: boolean; min_inches: number; multiplier: number; hours: number; last_day?: string; last_inches?: number };
 };
 type Tab = "jobs" | "people" | "clients" | "disputes" | "rates";
 
@@ -51,6 +52,9 @@ export default function OfficeDashboard() {
 
   const [conds, setConds] = useState<Record<string, string>>({});
   const [mult, setMult] = useState("1.5");
+  const [auto, setAuto] = useState({ min_inches: "6", multiplier: "1.5", hours: "12" });
+  const saveAuto = (enabled: boolean) =>
+    act(enabled ? "auto-on" : "auto-off", () => api("/owner/auto-surge", { body: { enabled, min_inches: parseFloat(auto.min_inches), multiplier: parseFloat(auto.multiplier), hours: parseInt(auto.hours, 10) } }), enabled ? "Automatic surge is on" : "Automatic surge is off");
   const [hours, setHours] = useState("12");
 
   const load = useCallback(async () => {
@@ -58,6 +62,7 @@ export default function OfficeDashboard() {
       const d = await api<Overview>("/owner/overview");
       setData(d);
       setRates(Object.fromEntries(Object.entries(d.pricing.services).map(([k, v]) => [k, { rate: String(v.rate), minimum: String(v.minimum) }])));
+      setAuto({ min_inches: String(d.auto_surge.min_inches), multiplier: String(d.auto_surge.multiplier), hours: String(d.auto_surge.hours) });
       setConds(Object.fromEntries(Object.entries(d.pricing.conditions).map(([k, v]) => [k, String(Math.round(v.pct * 100))])));
       setError(null);
     } catch (e: any) {
@@ -299,6 +304,23 @@ export default function OfficeDashboard() {
                     <Button testID="surge-start-button" title={`Start ×${mult} surge for ${hours} hours`} icon="thunderstorm" loading={busy === "surge"} onPress={() => act("surge", () => api("/owner/surge", { body: { multiplier: parseFloat(mult), hours: parseInt(hours, 10) } }), "Storm surge is on")} />
                   </>
                 )}
+              </View>
+              <View style={styles.card} testID="auto-surge-card">
+                <Text style={styles.title}>Automatic storm surge {data.auto_surge.enabled ? "· ON" : "· off"}</Text>
+                <Text style={styles.body}>
+                  We check the forecast every few hours where your recent snow jobs are. If today&apos;s snowfall reaches your trigger, the surge starts by itself with the limits below. At most once a day, and never over a surge that is already running.
+                  {data.auto_surge.last_day ? ` Last started ${data.auto_surge.last_day} (${data.auto_surge.last_inches}" forecast).` : ""}
+                </Text>
+                <Text style={styles.label}>Start when snow forecast reaches</Text>
+                <ChipRow testPrefix="auto-inches" value={auto.min_inches} onChange={(v) => setAuto((a) => ({ ...a, min_inches: v }))} items={[{ key: "3", label: '3"' }, { key: "6", label: '6"' }, { key: "10", label: '10"' }, { key: "15", label: '15"' }]} />
+                <Text style={styles.label}>Multiplier</Text>
+                <ChipRow testPrefix="auto-mult" value={auto.multiplier} onChange={(v) => setAuto((a) => ({ ...a, multiplier: v }))} items={[{ key: "1.25", label: "×1.25" }, { key: "1.5", label: "×1.5" }, { key: "2", label: "×2" }, { key: "2.5", label: "×2.5" }]} />
+                <Text style={styles.label}>Runs for</Text>
+                <ChipRow testPrefix="auto-hours" value={auto.hours} onChange={(v) => setAuto((a) => ({ ...a, hours: v }))} items={[{ key: "6", label: "6 hours" }, { key: "12", label: "12 hours" }, { key: "24", label: "24 hours" }]} />
+                <View style={{ flexDirection: "row", gap: space.sm }}>
+                  {data.auto_surge.enabled ? <Button testID="auto-surge-off-button" title="Turn off" variant="ghost" style={{ flex: 1 }} loading={busy === "auto-off"} onPress={() => saveAuto(false)} /> : null}
+                  <Button testID="auto-surge-save-button" title={data.auto_surge.enabled ? "Save limits" : "Turn on"} style={{ flex: 1 }} loading={busy === "auto-on"} onPress={() => saveAuto(true)} />
+                </View>
               </View>
               <View style={styles.card} testID="sample-data-card">
                 <Text style={styles.title}>Sample data</Text>

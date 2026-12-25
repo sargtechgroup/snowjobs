@@ -283,6 +283,28 @@ async def pricing():
     return {**await get_pricing(), "contractor_share": CONTRACTOR_SHARE}
 
 
+LOYALTY_EVERY, LOYALTY_PCT = 5, 0.15  # 15% off the job after every fifth finished job, paid from the app's share
+
+
+async def loyalty(user_id: str) -> dict:
+    finished = await db.jobs.count_documents({"customer_id": user_id, "status": {"$in": ["completed", "paid"]}, **LIVE})
+    used = await db.jobs.count_documents({"customer_id": user_id, "estimate.loyalty_discount": {"$gt": 0},
+                                          "status": {"$ne": "cancelled"}, **LIVE})
+    return {"ready": finished // LOYALTY_EVERY > used, "jobs_to_go": LOYALTY_EVERY - finished % LOYALTY_EVERY,
+            "pct": round(LOYALTY_PCT * 100)}
+
+
+async def with_loyalty(est: dict, user_id: str) -> dict:
+    """Take the loyalty discount off the client's price. The contractor's share stays 70% of the full price."""
+    est["loyalty"] = await loyalty(user_id)
+    if est["loyalty"]["ready"]:
+        off = round2(est["total"] * LOYALTY_PCT)
+        est["lines"].append({"label": f"Loyalty discount (−{est['loyalty']['pct']}%)", "amount": -off})
+        est.update({"loyalty_discount": off, "total": round2(est["total"] - off),
+                    "platform_fee": round2(est["total"] - off - est["contractor_share"])})
+    return est
+
+
 class EstimateIn(BaseModel):
     service: str
     sqft: int = Field(ge=50, le=200000)
@@ -290,8 +312,13 @@ class EstimateIn(BaseModel):
 
 
 @api.post("/estimate")
-async def estimate_route(body: EstimateIn):
-    return estimate(await get_pricing(), body.service, body.sqft, body.conditions)
+async def estimate_route(body: EstimateIn, authorization: str = Header(None)):
+    est = estimate(await get_pricing(), body.service, body.sqft, body.conditions)
+    try:  # signed-in clients also see their loyalty discount
+        user = await user_from_auth(authorization)
+    except HTTPException:
+        return est
+    return await with_loyalty(est, user["id"]) if user.get("role") == "customer" else est
 
 
 # ---------------------------------------------------------------- stripe helpers
@@ -492,7 +519,7 @@ async def create_job(body: JobIn, user=Depends(current_user)):
     await card_for(user)  # a card must be on file: it is charged when a contractor accepts
     pricing = await get_pricing()
     services = pricing["services"]
-    est = estimate(pricing, body.service, body.sqft, body.conditions)
+    est = await with_loyalty(estimate(pricing, body.service, body.sqft, body.conditions), user["id"])
     job = new_job(user, body.model_dump(), est, services, await geocode(body.address))
     favs = await db.users.find({"user_id": {"$in": user.get("favorite_contractors") or []}, "vetting_status": "approved"},
                                {"_id": 0, "user_id": 1}).to_list(100)
@@ -579,7 +606,7 @@ async def book_again(job: dict, repeat: Optional[str]) -> dict:
     await card_for(customer)
     pricing = await get_pricing()
     services = pricing["services"]
-    est = estimate(pricing, job["service"], job["sqft"], job["conditions"])
+    est = await with_loyalty(estimate(pricing, job["service"], job["sqft"], job["conditions"]), job["customer_id"])
     pos = (job["lat"], job["lng"]) if job.get("lat") is not None else None
     new = new_job(customer, {**{k: job[k] for k in ("service", "sqft", "address", "notes")},
                              "scheduled_for": SCHEDULE_NOTE[repeat]}, est, services, pos)
@@ -742,9 +769,52 @@ async def snow_check() -> int:
     return booked
 
 
+AUTO_SURGE_DEFAULT = {"enabled": False, "min_inches": 6, "multiplier": 1.5, "hours": 12}
+
+
+async def auto_surge_settings() -> dict:
+    doc = await db.settings.find_one({"key": "auto_surge"}, {"_id": 0}) or {}
+    return {**AUTO_SURGE_DEFAULT, **{k: doc[k] for k in (*AUTO_SURGE_DEFAULT, "last_day", "last_inches") if k in doc}}
+
+
+async def auto_surge_check() -> Optional[dict]:
+    """Switch the storm surge on when heavy snow is forecast today where recent snow jobs are.
+    Stays inside the office's limits, never replaces a running surge, and fires at most once a day."""
+    cfg = await auto_surge_settings()
+    today = now().date().isoformat()
+    if not cfg["enabled"] or cfg.get("last_day") == today or (await get_pricing())["surge"]:
+        return None
+    q = {"service": "snow", "lat": {"$ne": None}, **LIVE}
+    spots = (await db.jobs.find({**q, "is_demo": {"$ne": True}}, {"_id": 0, "lat": 1, "lng": 1}).sort("created_at", -1).to_list(5)
+             or await db.jobs.find(q, {"_id": 0, "lat": 1, "lng": 1}).sort("created_at", -1).to_list(5))  # sample jobs if no real ones yet
+    worst = 0.0
+    for sp in spots:
+        try:
+            async with httpx.AsyncClient(timeout=10) as c:
+                r = await c.get("https://api.open-meteo.com/v1/forecast", params={
+                    "latitude": sp["lat"], "longitude": sp["lng"], "daily": "snowfall_sum", "forecast_days": 1,
+                    "timezone": "auto"})
+            worst = max(worst, (r.json()["daily"]["snowfall_sum"][0] or 0) / 2.54)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("auto surge forecast failed: %s", exc)
+    if worst < cfg["min_inches"]:
+        return None
+    doc = {"key": "surge", "multiplier": cfg["multiplier"], "note": f"Automatic: {worst:.1f} in of snow forecast",
+           "until": (now() + timedelta(hours=cfg["hours"])).isoformat(), "set_by": "auto", "set_at": now().isoformat()}
+    await db.settings.update_one({"key": "surge"}, {"$set": doc}, upsert=True)
+    await db.settings.update_one({"key": "auto_surge"}, {"$set": {"key": "auto_surge", "last_day": today,
+                                                                  "last_inches": round(worst, 1)}}, upsert=True)
+    logger.info("auto storm surge x%s for %sh (%.1f in forecast)", cfg["multiplier"], cfg["hours"], worst)
+    return surge_now(doc)
+
+
 async def snow_loop() -> None:
     await asyncio.sleep(60)
     while True:
+        try:
+            await auto_surge_check()
+        except Exception as exc:  # noqa: BLE001
+            logger.error("auto surge check failed: %s", exc)
         try:
             n = await snow_check()
             if n:
@@ -1286,6 +1356,7 @@ async def owner_overview(user=Depends(current_user)):
                     for c in await db.users.find({"$or": [{"client_rating_count": {"$gt": 0}}, {"posting_paused": True}]}, {"_id": 0}).sort("client_rating", 1).to_list(200)],
         "disputes": [j for j in jobs if (j.get("dispute") or {}).get("status") == "open"],
         "pricing": await get_pricing(),
+        "auto_surge": await auto_surge_settings(),
         "sample_jobs": await db.jobs.count_documents({"is_demo": True, **LIVE}),
         "contractor_share": CONTRACTOR_SHARE,
     }
@@ -1324,7 +1395,22 @@ async def pause_client(user_id: str, body: PauseIn, user=Depends(current_user)):
 @api.post("/owner/snow-check")
 async def owner_snow_check(user=Depends(current_user)):
     require_owner(user)
-    return {"booked": await snow_check()}
+    return {"booked": await snow_check(), "surge_started": await auto_surge_check()}
+
+
+class AutoSurgeIn(BaseModel):
+    enabled: bool
+    min_inches: float = Field(ge=1, le=36)
+    multiplier: float = Field(gt=1, le=3)
+    hours: int = Field(ge=1, le=72)
+
+
+@api.post("/owner/auto-surge")
+async def set_auto_surge(body: AutoSurgeIn, user=Depends(current_user)):
+    require_owner(user)
+    await db.settings.update_one({"key": "auto_surge"}, {"$set": {"key": "auto_surge", **body.model_dump(),
+                                                                  "updated_by": user["id"]}}, upsert=True)
+    return await auto_surge_settings()
 
 
 class AssignIn(BaseModel):

@@ -1,3 +1,4 @@
+import Ionicons from "@react-native-vector-icons/ionicons";
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from "react-native";
@@ -34,11 +35,13 @@ export default function FindScreen() {
   const [filter, setFilter] = useState<F>("");
   const [refreshing, setRefreshing] = useState(false);
   const [cutoff, setCutoff] = useState("");
+  const [surge, setSurge] = useState<{ multiplier: number; until: string } | null>(null);
   const [accepting, setAccepting] = useState<string | null>(null);
 
   const load = useCallback(async (f: F) => {
     try {
       setJobs(await api<Job[]>(`/jobs/open${f ? `?service=${f}` : ""}`));
+      api<{ surge: typeof surge }>("/pricing").then((p) => setSurge(p.surge)).catch(() => {});
       setCutoff(new Date(Date.now() - EARLY_MS).toISOString());
       setError(null);
     } catch (e: any) {
@@ -124,6 +127,14 @@ export default function FindScreen() {
           ListHeaderComponent={
             <View style={{ gap: space.md }}>
               {pins.length ? <JobsMap pins={pins} onSelect={openJob} /> : null}
+              {surge ? (
+                <View testID="surge-banner" style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, padding: space.md, borderRadius: 12, backgroundColor: colors.warning }}>
+                  <Ionicons name="thunderstorm" size={20} color={colors.onWarning} />
+                  <Text style={{ flex: 1, fontFamily: font.bold, fontSize: 13, lineHeight: 18, color: colors.onWarning }}>
+                    Storm surge ×{surge.multiplier} is on until {new Date(surge.until).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}. New snow gigs pay more right now.
+                  </Text>
+                </View>
+              ) : null}
               {early.length ? (
                 <Pressable testID="early-access-banner" onPress={() => router.push("/paywall")} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, padding: space.md, borderRadius: 12, backgroundColor: colors.brandSecondary }}>
                   <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 13, color: colors.onBrandSecondary }}>{early.length} new gig{early.length > 1 ? "s" : ""} just posted. Plus members see them now; you&apos;ll see them within 30 minutes.</Text>

@@ -27,6 +27,8 @@ type Ctx = {
 const AuthContext = createContext<Ctx>(null as any);
 export const useAuth = () => useContext(AuthContext);
 
+const SIGNIN_WINDOW = "yardhero_signin";
+
 const extractSessionId = (url?: string | null) => {
   if (!url) return null;
   const m = url.match(/[?#&]session_id=([^&#]+)/);
@@ -130,10 +132,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       const initial = Platform.OS === "web" ? window.location.href : await Linking.getInitialURL();
       const sid = extractSessionId(initial);
+      if (sid && Platform.OS === "web" && window.name === SIGNIN_WINDOW && window.opener) {
+        // This is the small sign-in window: hand the result back to the app that opened it.
+        window.opener.postMessage({ type: SIGNIN_WINDOW, sid }, window.location.origin);
+        window.close();
+        return;
+      }
       if (sid && (await exchange(sid))) return;
       await loadExisting();
     })();
-    if (Platform.OS === "web") return;
+    if (Platform.OS === "web") {
+      const onMessage = (e: MessageEvent) => {
+        if (e.origin === window.location.origin && e.data?.type === SIGNIN_WINDOW && typeof e.data.sid === "string") exchange(e.data.sid);
+      };
+      window.addEventListener("message", onMessage);
+      return () => window.removeEventListener("message", onMessage);
+    }
     const sub = Linking.addEventListener("url", ({ url }) => {
       const sid = extractSessionId(url);
       if (sid) exchange(sid);
@@ -168,7 +182,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");
     const authUrl = `${BACKEND}/api/auth/google/start?return_uri=${encodeURIComponent(redirectUrl)}`;
     if (Platform.OS === "web") {
-      window.location.href = authUrl;
+      if (window.self === window.top) {
+        window.location.href = authUrl;
+      } else if (!window.open(authUrl, SIGNIN_WINDOW, "width=480,height=720")) {
+        // Google refuses to show its sign-in inside a frame, so a framed app signs in through a small window.
+        setError("Please allow pop-ups for this page, then try again.");
+      }
       return;
     }
     let captured: string | null = null;

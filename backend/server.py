@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 import json
 import hashlib
 import logging
@@ -17,7 +18,7 @@ import requests
 import stripe
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
 from fastapi.routing import APIRoute
@@ -33,14 +34,14 @@ load_dotenv(ROOT_DIR / '.env')
 from storage import APP_NAME, get_object, put_object  # noqa: E402
 from emailer import EMAIL_FROM_NAME, send_email  # noqa: E402
 
-mongo_url = os.environ['MONGO_URL']
 if os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD"):
     # The app's data lives in the owner's PostgreSQL database (see pgdb.py).
     from pgdb import Database
     client = db = Database()
 else:  # until the PostgreSQL server accepts the app's connections (USE_POSTGRES=true), keep the built-in database
+    mongo_url = os.environ.get('MONGO_URL', 'mongodb://localhost:27017')
     client = AsyncIOMotorClient(mongo_url)
-    db = client[os.environ['DB_NAME']]
+    db = client[os.environ.get('DB_NAME', 'test_database')]
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
@@ -135,12 +136,46 @@ def now():
 
 
 # ---------------------------------------------------------------- auth
+def _admin_secret() -> str:
+    return (os.environ.get("ADMIN_PASSWORD") or "").strip()
+
+
+def _make_admin_token() -> str:
+    secret = _admin_secret()
+    exp = int((now() + timedelta(hours=24)).timestamp())
+    sig = hmac.new(secret.encode(), f"admin:{exp}".encode(), hashlib.sha256).hexdigest()
+    return f"admin.{exp}.{sig}"
+
+
+def _verify_admin_token(token: Optional[str]) -> Optional[dict]:
+    secret = _admin_secret()
+    if not secret or not token or not token.startswith("admin."):
+        return None
+    parts = token.split(".")
+    if len(parts) != 3:
+        return None
+    try:
+        exp = int(parts[1])
+    except ValueError:
+        return None
+    if exp < int(now().timestamp()):
+        return None
+    expected = hmac.new(secret.encode(), f"admin:{exp}".encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, parts[2]):
+        return None
+    return {"id": "local_admin", "user_id": "local_admin", "name": "Admin Console",
+            "email": "admin@yardhero.local", "role": "customer", "is_owner": True}
+
+
 async def user_from_auth(authorization: Optional[str], cookie_token: Optional[str] = None) -> dict:
     token = cookie_token
     if not token and authorization and authorization.startswith("Bearer "):
         token = authorization[7:]
     if not token:
         raise HTTPException(401, "Not authenticated")
+    admin_user = _verify_admin_token(token)
+    if admin_user:
+        return admin_user
     sess = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
     if not sess:
         raise HTTPException(401, "Invalid session")
@@ -1720,6 +1755,167 @@ async def remove_samples(user=Depends(current_user)):
     return {"removed": res.modified_count}
 
 
+class AdminAuthIn(BaseModel):
+    password: Optional[str] = None
+    token: Optional[str] = None
+
+
+@api.post("/owner/auth")
+async def owner_auth(body: AdminAuthIn):
+    if body.password is not None:
+        secret = _admin_secret()
+        if not secret:
+            raise HTTPException(503, "ADMIN_PASSWORD is not configured in backend/.env")
+        if not hmac.compare_digest(body.password, secret):
+            raise HTTPException(401, "Invalid admin password")
+        return {"token": _make_admin_token(), "user": {"name": "Admin Console", "email": "admin@yardhero.local", "is_owner": True}}
+    if body.token:
+        user = await user_from_auth(f"Bearer {body.token}")
+        require_owner(user)
+        return {"token": body.token, "user": public_user(user)}
+    raise HTTPException(400, "Provide password or session token")
+
+
+@api.get("/owner/dashboard")
+async def owner_dashboard(user=Depends(current_user)):
+    require_owner(user)
+    db_backend = "postgres" if os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD") else "mongodb"
+    try:
+        all_users = await db.users.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
+        jobs = await db.jobs.find(LIVE, {"_id": 0, "history": 0, "estimate": 0, "receipt_token": 0}).sort("created_at", -1).to_list(300)
+        payments = await db.payment_transactions.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+        cashouts = await db.cashouts.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+        pricing = await get_pricing()
+        auto_surge = await auto_surge_settings()
+    except Exception as exc:
+        return {
+            "db_status": {"backend": db_backend, "connected": False, "error": str(exc)},
+            "stats": {"total_users": 0, "total_contractors": 0, "pending_contractors": 0, "total_jobs": 0,
+                      "gross_revenue": 0.0, "platform_fees": 0.0, "contractor_payouts": 0.0, "pending_payouts": 0.0},
+            "users": [], "contractors": [], "payments": [], "cashouts": [], "jobs": [], "disputes": [],
+            "pricing": None, "auto_surge": None, "contractor_share": CONTRACTOR_SHARE,
+        }
+
+    users_out = [{
+        "user_id": u.get("user_id"),
+        "name": u.get("name"),
+        "email": u.get("email"),
+        "role": u.get("role") or "customer",
+        "is_owner": bool(u.get("is_owner")),
+        "vetting_status": u.get("vetting_status"),
+        "posting_paused": bool(u.get("posting_paused")),
+        "rating": u.get("rating", 5.0),
+        "rating_count": u.get("rating_count", 0),
+        "client_rating": u.get("client_rating", 5.0),
+        "client_rating_count": u.get("client_rating_count", 0),
+        "payouts_enabled": bool(u.get("payouts_enabled")),
+        "payout_account_connected": bool(u.get("stripe_account_id")),
+        "has_card": bool(u.get("payment_method_id")),
+        "is_demo": bool(u.get("is_demo")),
+        "created_at": u.get("created_at"),
+    } for u in all_users]
+
+    order = {"pending": 0, "approved": 1, "rejected": 2, None: 3}
+    contractors_out = sorted(({
+        "user_id": u.get("user_id"),
+        "name": u.get("name"),
+        "email": u.get("email"),
+        "vetting_status": u.get("vetting_status") or "pending",
+        "vetting": u.get("vetting") or {},
+        "rating": u.get("rating", 5.0),
+        "rating_count": u.get("rating_count", 0),
+        "payouts_enabled": bool(u.get("payouts_enabled")),
+        "payout_account_connected": bool(u.get("stripe_account_id")),
+        "is_demo": bool(u.get("is_demo")),
+    } for u in all_users if u.get("role") == "contractor" or u.get("vetting_status") in ("pending", "approved", "rejected")),
+        key=lambda p: (order.get(p["vetting_status"], 3), -(p["rating"] or 0)))
+
+    active_jobs = [j for j in jobs if j.get("status") != "cancelled"]
+    gross_revenue = round2(sum(float(j.get("price") or 0) for j in active_jobs))
+    platform_fees = round2(sum(float(j.get("platform_fee") or 0) for j in active_jobs))
+    contractor_payouts = round2(sum(float(j.get("contractor_share") or 0) for j in active_jobs if j.get("payout_status") == "paid"))
+    pending_payouts = round2(sum(float(j.get("contractor_share") or 0) for j in active_jobs
+                                 if j.get("status") == "completed" and j.get("payout_status") in ("held", "available", "requested")))
+
+    return {
+        "db_status": {"backend": db_backend, "connected": True, "error": None},
+        "stats": {
+            "total_users": len(users_out),
+            "total_contractors": len(contractors_out),
+            "pending_contractors": sum(1 for c in contractors_out if c["vetting_status"] == "pending"),
+            "total_jobs": len(jobs),
+            "gross_revenue": gross_revenue,
+            "platform_fees": platform_fees,
+            "contractor_payouts": contractor_payouts,
+            "pending_payouts": pending_payouts,
+        },
+        "users": users_out,
+        "contractors": contractors_out,
+        "payments": payments,
+        "cashouts": cashouts,
+        "jobs": jobs,
+        "disputes": [j for j in jobs if (j.get("dispute") or {}).get("status") == "open"],
+        "pricing": pricing,
+        "auto_surge": auto_surge,
+        "contractor_share": CONTRACTOR_SHARE,
+    }
+
+
+class OwnerUserUpdateIn(BaseModel):
+    role: Optional[Literal["customer", "contractor"]] = None
+    posting_paused: Optional[bool] = None
+    is_owner: Optional[bool] = None
+
+
+@api.patch("/owner/users/{user_id}")
+async def owner_update_user(user_id: str, body: OwnerUserUpdateIn, user=Depends(current_user)):
+    require_owner(user)
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if not updates:
+        raise HTTPException(400, "No fields to update")
+    updates["updated_at"] = now().isoformat()
+    res = await db.users.update_one({"user_id": user_id}, {"$set": updates})
+    if not res.matched_count:
+        raise HTTPException(404, "User not found")
+    return {"ok": True}
+
+
+class PayoutStatusIn(BaseModel):
+    payout_status: Literal["held", "available", "requested", "paid"]
+    note: str = ""
+
+
+@api.post("/owner/payouts/{job_id}")
+async def owner_update_payout(job_id: str, body: PayoutStatusIn, user=Depends(current_user)):
+    require_owner(user)
+    updates = {"payout_status": body.payout_status, "updated_at": now().isoformat()}
+    if body.payout_status == "paid":
+        updates["paid_out_at"] = now().isoformat()
+    if body.note.strip():
+        updates["payout_note"] = body.note.strip()
+    res = await db.jobs.update_one({"id": job_id}, {"$set": updates})
+    if not res.matched_count:
+        raise HTTPException(404, "Job not found")
+    return {"ok": True}
+
+
+class CashoutStatusIn(BaseModel):
+    status: Literal["requested", "paid", "rejected"]
+
+
+@api.post("/owner/cashouts/{cashout_id}")
+async def owner_update_cashout(cashout_id: str, body: CashoutStatusIn, user=Depends(current_user)):
+    require_owner(user)
+    cashout = await db.cashouts.find_one({"id": cashout_id}, {"_id": 0})
+    if not cashout:
+        raise HTTPException(404, "Cashout not found")
+    await db.cashouts.update_one({"id": cashout_id}, {"$set": {"status": body.status, "updated_at": now().isoformat()}})
+    if body.status == "paid" and cashout.get("job_ids"):
+        await db.jobs.update_many({"id": {"$in": cashout["job_ids"]}},
+                                  {"$set": {"payout_status": "paid", "paid_out_at": now().isoformat()}})
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- sample data (clearly labelled, removable by the owner)
 SAMPLE_PEOPLE = [
     {"user_id": "sample_client_1", "name": "Sample Client · Dana", "email": "dana@sample.yardhero.app", "role": "customer"},
@@ -1762,6 +1958,17 @@ async def boot() -> None:
         await seed_samples()
     except Exception as exc:
         logger.error("seed_samples: %s", exc)
+
+
+ADMIN_HTML = ROOT_DIR / "admin" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+@app.get("/admin", include_in_schema=False)
+async def admin_page():
+    if not ADMIN_HTML.exists():
+        raise HTTPException(404, "Admin console not found")
+    return FileResponse(ADMIN_HTML)
 
 
 app.include_router(api)

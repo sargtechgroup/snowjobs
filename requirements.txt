@@ -1,0 +1,13 @@
+fastapi
+uvicorn[standard]
+gunicorn
+python-dotenv
+python-multipart
+httpx
+requests
+stripe
+google-auth
+motor
+pymongo
+pydantic
+asyncpg

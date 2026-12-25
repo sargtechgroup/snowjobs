@@ -1,0 +1,1180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YardHero — Admin Console</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --surface: #F7F7F5;
+      --surface-card: #FFFFFF;
+      --surface-subtle: #EAEAE7;
+      --surface-inverse: #232724;
+      --brand: #2F5233;
+      --brand-hover: #244028;
+      --brand-tint: #D8E0D5;
+      --brand-soft: #F1F4F0;
+      --ink: #111812;
+      --muted: #687169;
+      --border: #E1E3DF;
+      --border-strong: #B4BCB5;
+      --success: #2A8C46;
+      --success-bg: #E8F5EC;
+      --warning: #9A6F00;
+      --warning-bg: #FEF6DC;
+      --error: #C94436;
+      --error-bg: #FDECEB;
+      --info: #2F6FB8;
+      --info-bg: #EBF3FC;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 18px;
+      --shadow: 0 1px 3px rgba(17, 24, 18, 0.05), 0 4px 14px rgba(17, 24, 18, 0.03);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 14px;
+      line-height: 1.5;
+      min-height: 100vh;
+    }
+
+    /* Login screen */
+    .login-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: radial-gradient(circle at top right, #E6ECE4 0%, var(--surface) 55%);
+    }
+    .login-card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--surface-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 32px;
+      box-shadow: 0 12px 32px rgba(17, 24, 18, 0.08);
+    }
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 18px;
+      color: var(--brand);
+      letter-spacing: -0.02em;
+    }
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--brand);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 15px;
+    }
+    .login-card h1 { font-size: 22px; margin-top: 18px; letter-spacing: -0.02em; }
+    .login-card p.sub { color: var(--muted); margin-top: 6px; margin-bottom: 22px; font-size: 13px; }
+    .auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      background: var(--surface);
+      padding: 4px;
+      border-radius: 10px;
+      margin-bottom: 18px;
+    }
+    .auth-tab {
+      border: none;
+      background: transparent;
+      padding: 8px;
+      border-radius: 8px;
+      font-family: inherit;
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .auth-tab.active {
+      background: var(--surface-card);
+      color: var(--ink);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+    label.field-label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+    input[type="text"], input[type="password"], input[type="search"], select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 14px;
+      color: var(--ink);
+      background: var(--surface-card);
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus, select:focus { border-color: var(--brand); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 9px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+      white-space: nowrap;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--brand); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--brand-hover); }
+    .btn-outline { background: var(--surface-card); border-color: var(--border); color: var(--ink); }
+    .btn-outline:hover:not(:disabled) { background: var(--surface); border-color: var(--border-strong); }
+    .btn-success { background: var(--success-bg); color: var(--success); border-color: #C7E8D0; }
+    .btn-success:hover:not(:disabled) { background: #D7EEDF; }
+    .btn-danger { background: var(--error-bg); color: var(--error); border-color: #F6CBC7; }
+    .btn-danger:hover:not(:disabled) { background: #FBDAD7; }
+    .btn-sm { padding: 6px 10px; font-size: 12px; }
+    .btn-block { width: 100%; padding: 11px 16px; font-size: 14px; }
+    .login-error {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--error-bg);
+      color: var(--error);
+      font-size: 13px;
+      display: none;
+    }
+
+    /* App Shell */
+    .app-shell {
+      display: none;
+      min-height: 100vh;
+    }
+    .sidebar {
+      width: 244px;
+      background: var(--surface-card);
+      border-right: 1px solid var(--border);
+      padding: 20px 14px;
+      display: flex;
+      flex-direction: column;
+      position: fixed;
+      inset: 0 auto 0 0;
+      z-index: 20;
+    }
+    .sidebar-brand {
+      padding: 4px 10px 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+    .sidebar-sub { font-size: 11px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; margin-top: 4px; }
+    .nav-list { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav-item:hover { background: var(--surface); color: var(--ink); }
+    .nav-item.active { background: var(--brand-soft); color: var(--brand); }
+    .nav-count {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      color: var(--muted);
+    }
+    .nav-item.active .nav-count { background: var(--brand-tint); color: var(--brand); }
+    .nav-count.warn { background: var(--warning-bg); color: var(--warning); }
+
+    .sidebar-footer {
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .db-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--muted);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .dot.ok { background: var(--success); }
+    .dot.err { background: var(--error); }
+
+    .main {
+      margin-left: 244px;
+      flex: 1;
+      padding: 24px 32px 48px;
+      max-width: 1440px;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+    }
+    .topbar h1 { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; }
+    .topbar p { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .topbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+    /* Alert Banner */
+    .alert-banner {
+      display: none;
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      background: var(--error-bg);
+      border: 1px solid #F6CBC7;
+      color: var(--error);
+      margin-bottom: 20px;
+      font-size: 13px;
+    }
+    .alert-banner strong { display: block; margin-bottom: 3px; font-size: 14px; }
+    .alert-banner code {
+      display: block;
+      margin-top: 6px;
+      background: rgba(255, 255, 255, 0.7);
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      word-break: break-all;
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .kpi-card {
+      background: var(--surface-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+    }
+    .kpi-label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-value { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; margin-top: 6px; color: var(--ink); }
+    .kpi-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+    /* Cards & Tables */
+    .card {
+      background: var(--surface-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .card-header h2 { font-size: 16px; font-weight: 700; }
+    .card-header .sub { font-size: 12px; color: var(--muted); }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .toolbar input[type="search"] { width: 240px; padding: 8px 12px; font-size: 13px; }
+    .toolbar select { width: auto; padding: 8px 12px; font-size: 13px; }
+
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      background: var(--surface);
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #FAFAF8; }
+
+    .cell-main { font-weight: 600; color: var(--ink); }
+    .cell-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: capitalize;
+      white-space: nowrap;
+    }
+    .badge-green { background: var(--success-bg); color: var(--success); }
+    .badge-yellow { background: var(--warning-bg); color: var(--warning); }
+    .badge-red { background: var(--error-bg); color: var(--error); }
+    .badge-blue { background: var(--info-bg); color: var(--info); }
+    .badge-gray { background: var(--surface-subtle); color: var(--muted); }
+    .badge-brand { background: var(--brand-tint); color: var(--brand); }
+
+    .actions-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .pill-group { display: flex; gap: 6px; flex-wrap: wrap; }
+    .pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-card);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .pill.active { background: var(--brand); color: #fff; border-color: var(--brand); }
+
+    .empty {
+      padding: 40px 20px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+    }
+    .section-view { display: none; }
+    .section-view.active { display: block; }
+
+    /* Toast */
+    .toast-stack {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 100;
+    }
+    .toast {
+      background: var(--surface-inverse);
+      color: #fff;
+      padding: 11px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+      animation: fadeUp 0.2s ease;
+    }
+    .toast.err { background: var(--error); }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (max-width: 860px) {
+      .sidebar { position: static; width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
+      .app-shell.open { display: block !important; }
+      .main { margin-left: 0; padding: 18px 16px 40px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Login View -->
+  <div id="loginView" class="login-wrap">
+    <div class="login-card">
+      <div class="brand-mark">
+        <span class="brand-icon">YH</span>
+        <span>YardHero Admin</span>
+      </div>
+      <h1>Sign in to Admin Console</h1>
+      <p class="sub">Manage payments, payouts, users, contractors, and jobs.</p>
+
+      <div class="auth-tabs">
+        <button class="auth-tab active" data-auth-mode="password" type="button">Admin Password</button>
+        <button class="auth-tab" data-auth-mode="token" type="button">Session Token</button>
+      </div>
+
+      <form id="loginForm">
+        <div id="passwordField">
+          <label class="field-label" for="adminPassword">Admin Password (from backend/.env)</label>
+          <input id="adminPassword" type="password" placeholder="Enter ADMIN_PASSWORD" autocomplete="current-password" />
+        </div>
+        <div id="tokenField" style="display:none;">
+          <label class="field-label" for="sessionToken">Owner Bearer Session Token</label>
+          <input id="sessionToken" type="text" placeholder="e.g. test_session_owner" />
+        </div>
+        <div style="margin-top:16px;">
+          <button id="loginBtn" class="btn btn-primary btn-block" type="submit">Sign In</button>
+        </div>
+        <div id="loginError" class="login-error"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div id="appShell" class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark">
+          <span class="brand-icon">YH</span>
+          <span>YardHero</span>
+        </div>
+        <div class="sidebar-sub">Operations &amp; Admin</div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-tab="overview" type="button">
+          <span>Overview</span>
+        </button>
+        <button class="nav-item" data-tab="payments" type="button">
+          <span>Payments &amp; Payouts</span>
+          <span id="navPaymentsCount" class="nav-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="users" type="button">
+          <span>Users</span>
+          <span id="navUsersCount" class="nav-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="contractors" type="button">
+          <span>Contractors</span>
+          <span id="navContractorsCount" class="nav-count">0</span>
+        </button>
+        <button class="nav-item" data-tab="jobs" type="button">
+          <span>Jobs &amp; Disputes</span>
+          <span id="navJobsCount" class="nav-count">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="dbStatusPill" class="db-pill">
+          <span class="dot"></span>
+          <span>Checking DB…</span>
+        </div>
+        <a href="/docs" target="_blank" class="btn btn-outline btn-sm" style="text-decoration:none;">API Docs (/docs)</a>
+        <button id="logoutBtn" class="btn btn-outline btn-sm" type="button">Sign Out</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <h1 id="pageTitle">Overview</h1>
+          <p id="pageSub">Live metrics across payments, users, contractors, and jobs.</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="refreshBtn" class="btn btn-outline" type="button">Refresh</button>
+          <button id="snowCheckBtn" class="btn btn-primary" type="button">Run Snow Check</button>
+        </div>
+      </div>
+
+      <div id="dbAlert" class="alert-banner">
+        <strong>Database Connection Issue</strong>
+        <span id="dbAlertMsg"></span>
+        <code id="dbAlertCode"></code>
+      </div>
+
+      <!-- OVERVIEW -->
+      <section id="tab-overview" class="section-view active">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Gross Revenue</div>
+            <div id="kpiRevenue" class="kpi-value">$0.00</div>
+            <div id="kpiPlatformFees" class="kpi-sub">Platform fees: $0.00</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Pending Payouts</div>
+            <div id="kpiPendingPayouts" class="kpi-value">$0.00</div>
+            <div id="kpiPaidPayouts" class="kpi-sub">Paid out: $0.00</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Users</div>
+            <div id="kpiUsers" class="kpi-value">0</div>
+            <div id="kpiContractorsSub" class="kpi-sub">0 contractors</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Pending Applications</div>
+            <div id="kpiPendingContractors" class="kpi-value">0</div>
+            <div id="kpiJobsSub" class="kpi-sub">0 total jobs</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Pending Contractor Applications</h2>
+              <div class="sub">Approve or reject contractors waiting for vetting.</div>
+            </div>
+          </div>
+          <div id="overviewPendingWrap" class="table-wrap"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Recent Jobs &amp; Revenue Split</h2>
+              <div class="sub">Latest bookings with client price, contractor share, and payout state.</div>
+            </div>
+          </div>
+          <div id="overviewJobsWrap" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- PAYMENTS & PAYOUTS -->
+      <section id="tab-payments" class="section-view">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Gross Job Volume</div>
+            <div id="payKpiGross" class="kpi-value">$0.00</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Platform Commission</div>
+            <div id="payKpiFees" class="kpi-value">$0.00</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Contractor Payouts Paid</div>
+            <div id="payKpiPaid" class="kpi-value">$0.00</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Pending / Held Payouts</div>
+            <div id="payKpiPending" class="kpi-value">$0.00</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Contractor Cashout Requests</h2>
+              <div class="sub">Approve and mark cashouts as paid or rejected.</div>
+            </div>
+          </div>
+          <div id="cashoutsWrap" class="table-wrap"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Job Payout Ledger</h2>
+              <div class="sub">Update individual completed job payout statuses.</div>
+            </div>
+            <div class="toolbar">
+              <select id="payoutFilter">
+                <option value="all">All payout states</option>
+                <option value="held">Held</option>
+                <option value="available">Available</option>
+                <option value="requested">Requested</option>
+                <option value="paid">Paid</option>
+              </select>
+            </div>
+          </div>
+          <div id="jobPayoutsWrap" class="table-wrap"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Stripe Payment Transactions</h2>
+              <div class="sub">Card charges recorded in payment_transactions.</div>
+            </div>
+          </div>
+          <div id="transactionsWrap" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- USERS -->
+      <section id="tab-users" class="section-view">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>All Users</h2>
+              <div class="sub">Manage roles, posting pauses, and owner permissions.</div>
+            </div>
+            <div class="toolbar">
+              <input id="userSearch" type="search" placeholder="Search name, email, or ID…" />
+              <select id="userRoleFilter">
+                <option value="all">All roles</option>
+                <option value="customer">Customers</option>
+                <option value="contractor">Contractors</option>
+                <option value="owner">Owners</option>
+                <option value="paused">Paused</option>
+              </select>
+            </div>
+          </div>
+          <div id="usersWrap" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- CONTRACTORS -->
+      <section id="tab-contractors" class="section-view">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Contractor Vetting &amp; Roster</h2>
+              <div class="sub">Review applications, ratings, and Stripe Connect payout readiness.</div>
+            </div>
+            <div class="pill-group" id="contractorFilterPills">
+              <button class="pill active" data-status="all" type="button">All</button>
+              <button class="pill" data-status="pending" type="button">Pending</button>
+              <button class="pill" data-status="approved" type="button">Approved</button>
+              <button class="pill" data-status="rejected" type="button">Rejected</button>
+            </div>
+          </div>
+          <div id="contractorsWrap" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- JOBS & DISPUTES -->
+      <section id="tab-jobs" class="section-view">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Open Disputes</h2>
+              <div class="sub">Uphold a dispute to remove a disputed rating from the contractor's score.</div>
+            </div>
+          </div>
+          <div id="disputesWrap" class="table-wrap"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Jobs Dispatch &amp; History</h2>
+              <div class="sub">Assign open jobs to approved contractors and track status.</div>
+            </div>
+            <div class="toolbar">
+              <select id="jobStatusFilter">
+                <option value="all">All statuses</option>
+                <option value="open">Open</option>
+                <option value="assigned">Assigned</option>
+                <option value="in_progress">In Progress</option>
+                <option value="completed">Completed</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </div>
+          </div>
+          <div id="jobsWrap" class="table-wrap"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toastStack" class="toast-stack"></div>
+
+  <script>
+    const TOKEN_KEY = "yh_admin_token";
+    let state = {
+      token: localStorage.getItem(TOKEN_KEY) || "",
+      authMode: "password",
+      tab: "overview",
+      contractorFilter: "all",
+      data: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const money = (n) => "$" + (Number(n) || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const fmtDate = (iso) => {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    };
+
+    function toast(msg, isErr = false) {
+      const el = document.createElement("div");
+      el.className = "toast" + (isErr ? " err" : "");
+      el.textContent = msg;
+      $("toastStack").appendChild(el);
+      setTimeout(() => el.remove(), 3400);
+    }
+
+    async function apiFetch(path, opts = {}) {
+      const headers = { "Content-Type": "application/json", ...(opts.headers || {}) };
+      if (state.token) headers["Authorization"] = "Bearer " + state.token;
+      const res = await fetch(path, { ...opts, headers });
+      const text = await res.text();
+      let json = {};
+      try { json = text ? JSON.parse(text) : {}; } catch { json = { detail: text }; }
+      if (!res.ok) {
+        if (res.status === 401 && path !== "/api/owner/auth") signOut();
+        throw new Error(json.detail || `Request failed (${res.status})`);
+      }
+      return json;
+    }
+
+    function showApp() {
+      $("loginView").style.display = "none";
+      $("appShell").style.display = "flex";
+      $("appShell").classList.add("open");
+    }
+
+    function signOut() {
+      state.token = "";
+      state.data = null;
+      localStorage.removeItem(TOKEN_KEY);
+      $("appShell").style.display = "none";
+      $("appShell").classList.remove("open");
+      $("loginView").style.display = "flex";
+    }
+
+    // Auth mode switch
+    document.querySelectorAll(".auth-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.authMode = btn.dataset.authMode;
+        document.querySelectorAll(".auth-tab").forEach((b) => b.classList.toggle("active", b === btn));
+        $("passwordField").style.display = state.authMode === "password" ? "block" : "none";
+        $("tokenField").style.display = state.authMode === "token" ? "block" : "none";
+        $("loginError").style.display = "none";
+      });
+    });
+
+    $("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      $("loginError").style.display = "none";
+      $("loginBtn").disabled = true;
+      try {
+        const body = state.authMode === "password"
+          ? { password: $("adminPassword").value }
+          : { token: $("sessionToken").value.trim() };
+        const res = await apiFetch("/api/owner/auth", { method: "POST", body: JSON.stringify(body) });
+        state.token = res.token;
+        localStorage.setItem(TOKEN_KEY, state.token);
+        showApp();
+        await loadDashboard();
+      } catch (err) {
+        $("loginError").textContent = err.message;
+        $("loginError").style.display = "block";
+      } finally {
+        $("loginBtn").disabled = false;
+      }
+    });
+
+    $("logoutBtn").addEventListener("click", signOut);
+    $("refreshBtn").addEventListener("click", () => loadDashboard(true));
+    $("snowCheckBtn").addEventListener("click", async () => {
+      try {
+        const r = await apiFetch("/api/owner/snow-check", { method: "POST" });
+        toast(`Snow check complete (booked: ${r.booked ?? 0})`);
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    });
+
+    // Navigation
+    const TAB_META = {
+      overview: ["Overview", "Live metrics across payments, users, contractors, and jobs."],
+      payments: ["Payments & Payouts", "Track Stripe charges, platform fees, cashout requests, and contractor payouts."],
+      users: ["Users", "Search customers and contractors, change roles, pause posting, or grant owner access."],
+      contractors: ["Contractors", "Approve or reject contractor applications and review payout readiness."],
+      jobs: ["Jobs & Disputes", "Assign open jobs to approved contractors and resolve customer disputes."],
+    };
+
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.tab = btn.dataset.tab;
+        document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b === btn));
+        document.querySelectorAll(".section-view").forEach((s) => s.classList.toggle("active", s.id === "tab-" + state.tab));
+        $("pageTitle").textContent = TAB_META[state.tab][0];
+        $("pageSub").textContent = TAB_META[state.tab][1];
+      });
+    });
+
+    $("userSearch").addEventListener("input", renderUsers);
+    $("userRoleFilter").addEventListener("change", renderUsers);
+    $("payoutFilter").addEventListener("change", renderPayments);
+    $("jobStatusFilter").addEventListener("change", renderJobs);
+    document.querySelectorAll("#contractorFilterPills .pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        state.contractorFilter = pill.dataset.status;
+        document.querySelectorAll("#contractorFilterPills .pill").forEach((p) => p.classList.toggle("active", p === pill));
+        renderContractors();
+      });
+    });
+
+    async function loadDashboard(showToast = false) {
+      try {
+        state.data = await apiFetch("/api/owner/dashboard");
+        renderAll();
+        if (showToast) toast("Dashboard refreshed");
+      } catch (err) {
+        toast(err.message, true);
+      }
+    }
+
+    function statusBadge(val) {
+      const v = String(val || "none").toLowerCase();
+      const map = {
+        approved: "badge-green", paid: "badge-green", completed: "badge-green",
+        pending: "badge-yellow", held: "badge-yellow", requested: "badge-yellow", assigned: "badge-blue",
+        available: "badge-brand", open: "badge-blue", in_progress: "badge-blue",
+        rejected: "badge-red", cancelled: "badge-red", refunded: "badge-red",
+      };
+      return `<span class="badge ${map[v] || "badge-gray"}">${esc(v.replace("_", " "))}</span>`;
+    }
+
+    function renderAll() {
+      const d = state.data;
+      if (!d) return;
+
+      // DB status
+      const dbOk = d.db_status && d.db_status.connected;
+      const backendName = (d.db_status?.backend || "db").toUpperCase();
+      $("dbStatusPill").innerHTML = `<span class="dot ${dbOk ? "ok" : "err"}"></span><span>${esc(backendName)} ${dbOk ? "Connected" : "Disconnected"}</span>`;
+      if (!dbOk) {
+        $("dbAlert").style.display = "block";
+        $("dbAlertMsg").textContent = `Could not connect to ${backendName}. Check backend/.env or your database server allowlist (pg_hba.conf).`;
+        $("dbAlertCode").textContent = d.db_status?.error || "Unknown connection error";
+      } else {
+        $("dbAlert").style.display = "none";
+      }
+
+      // Counts & KPIs
+      const s = d.stats;
+      $("kpiRevenue").textContent = money(s.gross_revenue);
+      $("kpiPlatformFees").textContent = `Platform fees: ${money(s.platform_fees)}`;
+      $("kpiPendingPayouts").textContent = money(s.pending_payouts);
+      $("kpiPaidPayouts").textContent = `Paid out: ${money(s.contractor_payouts)}`;
+      $("kpiUsers").textContent = s.total_users;
+      $("kpiContractorsSub").textContent = `${s.total_contractors} contractors`;
+      $("kpiPendingContractors").textContent = s.pending_contractors;
+      $("kpiJobsSub").textContent = `${s.total_jobs} total jobs`;
+
+      $("payKpiGross").textContent = money(s.gross_revenue);
+      $("payKpiFees").textContent = money(s.platform_fees);
+      $("payKpiPaid").textContent = money(s.contractor_payouts);
+      $("payKpiPending").textContent = money(s.pending_payouts);
+
+      $("navPaymentsCount").textContent = d.payments.length + d.cashouts.length;
+      $("navUsersCount").textContent = d.users.length;
+      $("navContractorsCount").textContent = s.pending_contractors > 0 ? `${s.pending_contractors} pending` : d.contractors.length;
+      $("navContractorsCount").classList.toggle("warn", s.pending_contractors > 0);
+      $("navJobsCount").textContent = d.jobs.length;
+
+      renderOverview();
+      renderPayments();
+      renderUsers();
+      renderContractors();
+      renderJobs();
+    }
+
+    function renderOverview() {
+      const pending = (state.data.contractors || []).filter((c) => c.vetting_status === "pending");
+      $("overviewPendingWrap").innerHTML = pending.length === 0
+        ? `<div class="empty">No pending contractor applications.</div>`
+        : `<table><thead><tr><th>Contractor</th><th>Phone / Experience</th><th>Actions</th></tr></thead><tbody>` +
+          pending.map((c) => `<tr>
+            <td><div class="cell-main">${esc(c.name || "Unnamed")}</div><div class="cell-sub">${esc(c.email)}</div></td>
+            <td><div>${esc(c.vetting?.phone || "—")}</div><div class="cell-sub">${esc(c.vetting?.experience || "No notes")}</div></td>
+            <td><div class="actions-row">
+              <button class="btn btn-success btn-sm" onclick="decideContractor('${esc(c.user_id)}', true)">Approve</button>
+              <button class="btn btn-danger btn-sm" onclick="decideContractor('${esc(c.user_id)}', false)">Reject</button>
+            </div></td>
+          </tr>`).join("") + `</tbody></table>`;
+
+      const jobs = (state.data.jobs || []).slice(0, 8);
+      $("overviewJobsWrap").innerHTML = jobs.length === 0
+        ? `<div class="empty">No jobs recorded yet.</div>`
+        : `<table><thead><tr><th>Service &amp; Address</th><th>Status</th><th>Total</th><th>Contractor</th><th>Fee</th><th>Payout</th></tr></thead><tbody>` +
+          jobs.map((j) => `<tr>
+            <td><div class="cell-main">${esc(j.service_label || j.service)}</div><div class="cell-sub">${esc(j.address)}</div></td>
+            <td>${statusBadge(j.status)}</td>
+            <td class="cell-main">${money(j.price)}</td>
+            <td>${money(j.contractor_share)}</td>
+            <td>${money(j.platform_fee)}</td>
+            <td>${j.payout_status ? statusBadge(j.payout_status) : "—"}</td>
+          </tr>`).join("") + `</tbody></table>`;
+    }
+
+    function renderPayments() {
+      const cashouts = state.data.cashouts || [];
+      $("cashoutsWrap").innerHTML = cashouts.length === 0
+        ? `<div class="empty">No contractor cashout requests yet.</div>`
+        : `<table><thead><tr><th>Cashout ID</th><th>Contractor ID</th><th>Jobs</th><th>Amount</th><th>Status</th><th>Requested</th><th>Actions</th></tr></thead><tbody>` +
+          cashouts.map((c) => `<tr>
+            <td class="mono">${esc((c.id || "").slice(0, 12))}</td>
+            <td class="mono">${esc(c.contractor_id)}</td>
+            <td>${(c.job_ids || []).length}</td>
+            <td class="cell-main">${money(c.amount)}</td>
+            <td>${statusBadge(c.status)}</td>
+            <td>${fmtDate(c.created_at)}</td>
+            <td><div class="actions-row">
+              ${c.status !== "paid" ? `<button class="btn btn-success btn-sm" onclick="updateCashout('${esc(c.id)}','paid')">Mark Paid</button>` : ""}
+              ${c.status !== "rejected" ? `<button class="btn btn-danger btn-sm" onclick="updateCashout('${esc(c.id)}','rejected')">Reject</button>` : ""}
+            </div></td>
+          </tr>`).join("") + `</tbody></table>`;
+
+      const filter = $("payoutFilter").value;
+      const completedJobs = (state.data.jobs || []).filter((j) => j.status === "completed" || j.payout_status)
+        .filter((j) => filter === "all" || j.payout_status === filter);
+      $("jobPayoutsWrap").innerHTML = completedJobs.length === 0
+        ? `<div class="empty">No matching job payouts.</div>`
+        : `<table><thead><tr><th>Job</th><th>Client / Contractor</th><th>Total</th><th>Contractor Share</th><th>Platform Fee</th><th>Payout Status</th><th>Update</th></tr></thead><tbody>` +
+          completedJobs.map((j) => `<tr>
+            <td><div class="cell-main">${esc(j.service_label || j.service)}</div><div class="cell-sub">${esc(j.address)}</div></td>
+            <td><div class="cell-sub">Client: ${esc(j.customer_name || j.customer_id)}</div><div class="cell-sub">Pro: ${esc(j.contractor_name || j.contractor_id || "—")}</div></td>
+            <td class="cell-main">${money(j.price)}</td>
+            <td>${money(j.contractor_share)}</td>
+            <td>${money(j.platform_fee)}</td>
+            <td>${statusBadge(j.payout_status || "held")}</td>
+            <td><div class="actions-row">
+              ${j.payout_status !== "paid" ? `<button class="btn btn-success btn-sm" onclick="updatePayout('${esc(j.id)}','paid')">Mark Paid</button>` : ""}
+              ${j.payout_status !== "available" ? `<button class="btn btn-outline btn-sm" onclick="updatePayout('${esc(j.id)}','available')">Release</button>` : ""}
+              ${j.payout_status !== "held" ? `<button class="btn btn-outline btn-sm" onclick="updatePayout('${esc(j.id)}','held')">Hold</button>` : ""}
+            </div></td>
+          </tr>`).join("") + `</tbody></table>`;
+
+      const txs = state.data.payments || [];
+      $("transactionsWrap").innerHTML = txs.length === 0
+        ? `<div class="empty">No Stripe payment transactions recorded yet.</div>`
+        : `<table><thead><tr><th>Payment Intent</th><th>User ID</th><th>Job ID</th><th>Kind</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>` +
+          txs.map((t) => `<tr>
+            <td class="mono">${esc(t.stripe_payment_intent_id || t.session_id || "—")}</td>
+            <td class="mono">${esc(t.user_id || "—")}</td>
+            <td class="mono">${esc((t.job_id || "—").slice(0, 14))}</td>
+            <td>${esc(t.kind || "charge")}</td>
+            <td class="cell-main">${money((t.amount_cents || 0) / 100)}</td>
+            <td>${statusBadge(t.payment_status || t.status)}</td>
+            <td>${fmtDate(t.created_at)}</td>
+          </tr>`).join("") + `</tbody></table>`;
+    }
+
+    function renderUsers() {
+      const q = $("userSearch").value.trim().toLowerCase();
+      const roleFilter = $("userRoleFilter").value;
+      const users = (state.data.users || []).filter((u) => {
+        if (roleFilter === "customer" && u.role !== "customer") return false;
+        if (roleFilter === "contractor" && u.role !== "contractor") return false;
+        if (roleFilter === "owner" && !u.is_owner) return false;
+        if (roleFilter === "paused" && !u.posting_paused) return false;
+        if (!q) return true;
+        return [u.name, u.email, u.user_id].some((v) => String(v || "").toLowerCase().includes(q));
+      });
+
+      $("usersWrap").innerHTML = users.length === 0
+        ? `<div class="empty">No users match your filter.</div>`
+        : `<table><thead><tr><th>User</th><th>Role</th><th>Status &amp; Flags</th><th>Ratings</th><th>Actions</th></tr></thead><tbody>` +
+          users.map((u) => `<tr>
+            <td>
+              <div class="cell-main">${esc(u.name || "Unnamed")} ${u.is_demo ? '<span class="badge badge-gray">demo</span>' : ""}</div>
+              <div class="cell-sub">${esc(u.email || "—")} · <span class="mono">${esc(u.user_id)}</span></div>
+            </td>
+            <td>
+              <select style="width:130px;padding:6px 8px;font-size:12px;" onchange="updateUser('${esc(u.user_id)}', { role: this.value })">
+                <option value="customer" ${u.role === "customer" ? "selected" : ""}>Customer</option>
+                <option value="contractor" ${u.role === "contractor" ? "selected" : ""}>Contractor</option>
+              </select>
+            </td>
+            <td>
+              <div class="actions-row">
+                ${u.is_owner ? '<span class="badge badge-brand">Owner</span>' : ""}
+                ${u.posting_paused ? '<span class="badge badge-red">Paused</span>' : '<span class="badge badge-green">Active</span>'}
+                ${u.has_card ? '<span class="badge badge-blue">Card Saved</span>' : ""}
+                ${u.payouts_enabled ? '<span class="badge badge-green">Bank Ready</span>' : ""}
+              </div>
+            </td>
+            <td>
+              <div class="cell-sub">Pro: ★ ${(Number(u.rating) || 5).toFixed(1)} (${u.rating_count || 0})</div>
+              <div class="cell-sub">Client: ★ ${(Number(u.client_rating) || 5).toFixed(1)} (${u.client_rating_count || 0})</div>
+            </td>
+            <td>
+              <div class="actions-row">
+                <button class="btn ${u.posting_paused ? "btn-success" : "btn-danger"} btn-sm" onclick="pauseUser('${esc(u.user_id)}', ${!u.posting_paused})">
+                  ${u.posting_paused ? "Unpause" : "Pause"}
+                </button>
+                <button class="btn btn-outline btn-sm" onclick="updateUser('${esc(u.user_id)}', { is_owner: ${!u.is_owner} })">
+                  ${u.is_owner ? "Remove Owner" : "Make Owner"}
+                </button>
+              </div>
+            </td>
+          </tr>`).join("") + `</tbody></table>`;
+    }
+
+    function renderContractors() {
+      const f = state.contractorFilter;
+      const list = (state.data.contractors || []).filter((c) => f === "all" || c.vetting_status === f);
+      $("contractorsWrap").innerHTML = list.length === 0
+        ? `<div class="empty">No contractors in this category.</div>`
+        : `<table><thead><tr><th>Contractor</th><th>Status</th><th>Phone &amp; Experience</th><th>Rating</th><th>Payout Account</th><th>Decision</th></tr></thead><tbody>` +
+          list.map((c) => `<tr>
+            <td>
+              <div class="cell-main">${esc(c.name || "Unnamed")}</div>
+              <div class="cell-sub">${esc(c.email || "—")} · <span class="mono">${esc(c.user_id)}</span></div>
+            </td>
+            <td>${statusBadge(c.vetting_status)}</td>
+            <td>
+              <div>${esc(c.vetting?.phone || "—")}</div>
+              <div class="cell-sub">${esc(c.vetting?.experience || "No application details")}</div>
+            </td>
+            <td>★ ${(Number(c.rating) || 5).toFixed(1)} <span class="cell-sub">(${c.rating_count || 0})</span></td>
+            <td>${c.payouts_enabled ? '<span class="badge badge-green">Payouts Enabled</span>' : (c.payout_account_connected ? '<span class="badge badge-yellow">Onboarding</span>' : '<span class="badge badge-gray">Not Connected</span>')}</td>
+            <td>
+              <div class="actions-row">
+                ${c.vetting_status !== "approved" ? `<button class="btn btn-success btn-sm" onclick="decideContractor('${esc(c.user_id)}', true)">Approve</button>` : ""}
+                ${c.vetting_status !== "rejected" ? `<button class="btn btn-danger btn-sm" onclick="decideContractor('${esc(c.user_id)}', false)">Reject</button>` : ""}
+              </div>
+            </td>
+          </tr>`).join("") + `</tbody></table>`;
+    }
+
+    function renderJobs() {
+      const disputes = state.data.disputes || [];
+      $("disputesWrap").innerHTML = disputes.length === 0
+        ? `<div class="empty">No open disputes.</div>`
+        : `<table><thead><tr><th>Job</th><th>Contractor</th><th>Dispute Reason</th><th>Actions</th></tr></thead><tbody>` +
+          disputes.map((j) => `<tr>
+            <td><div class="cell-main">${esc(j.service_label || j.service)}</div><div class="cell-sub">${esc(j.address)}</div></td>
+            <td>${esc(j.contractor_name || j.contractor_id || "—")}</td>
+            <td>${esc(j.dispute?.reason || "—")}</td>
+            <td><div class="actions-row">
+              <button class="btn btn-success btn-sm" onclick="decideDispute('${esc(j.id)}', true)">Uphold</button>
+              <button class="btn btn-danger btn-sm" onclick="decideDispute('${esc(j.id)}', false)">Reject</button>
+            </div></td>
+          </tr>`).join("") + `</tbody></table>`;
+
+      const approvedPros = (state.data.contractors || []).filter((c) => c.vetting_status === "approved");
+      const statusFilter = $("jobStatusFilter").value;
+      const jobs = (state.data.jobs || []).filter((j) => statusFilter === "all" || j.status === statusFilter);
+      $("jobsWrap").innerHTML = jobs.length === 0
+        ? `<div class="empty">No jobs match your filter.</div>`
+        : `<table><thead><tr><th>Job &amp; Address</th><th>Client</th><th>Status</th><th>Price</th><th>Assigned Contractor</th><th>Created</th></tr></thead><tbody>` +
+          jobs.map((j) => `<tr>
+            <td><div class="cell-main">${esc(j.service_label || j.service)}</div><div class="cell-sub">${esc(j.address)}</div></td>
+            <td>${esc(j.customer_name || j.customer_id || "—")}</td>
+            <td>${statusBadge(j.status)}</td>
+            <td class="cell-main">${money(j.price)}</td>
+            <td>
+              ${j.status === "open" && approvedPros.length > 0
+                ? `<div class="actions-row">
+                    <select id="assign-${esc(j.id)}" style="width:165px;padding:6px 8px;font-size:12px;">
+                      <option value="">Select contractor…</option>
+                      ${approvedPros.map((p) => `<option value="${esc(p.user_id)}">${esc(p.name)}</option>`).join("")}
+                    </select>
+                    <button class="btn btn-primary btn-sm" onclick="assignJob('${esc(j.id)}')">Assign</button>
+                  </div>`
+                : esc(j.contractor_name || j.contractor_id || "Unassigned")}
+            </td>
+            <td>${fmtDate(j.created_at)}</td>
+          </tr>`).join("") + `</tbody></table>`;
+    }
+
+    // Mutations
+    window.decideContractor = async (userId, approve) => {
+      try {
+        await apiFetch(`/api/owner/contractors/${encodeURIComponent(userId)}/decision`, {
+          method: "POST", body: JSON.stringify({ approve }),
+        });
+        toast(approve ? "Contractor approved" : "Contractor rejected");
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.pauseUser = async (userId, paused) => {
+      try {
+        await apiFetch(`/api/owner/clients/${encodeURIComponent(userId)}/pause`, {
+          method: "POST", body: JSON.stringify({ paused }),
+        });
+        toast(paused ? "User posting paused" : "User posting resumed");
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.updateUser = async (userId, patch) => {
+      try {
+        await apiFetch(`/api/owner/users/${encodeURIComponent(userId)}`, {
+          method: "PATCH", body: JSON.stringify(patch),
+        });
+        toast("User updated");
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.updatePayout = async (jobId, payout_status) => {
+      try {
+        await apiFetch(`/api/owner/payouts/${encodeURIComponent(jobId)}`, {
+          method: "POST", body: JSON.stringify({ payout_status }),
+        });
+        toast(`Payout marked ${payout_status}`);
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.updateCashout = async (cashoutId, status) => {
+      try {
+        await apiFetch(`/api/owner/cashouts/${encodeURIComponent(cashoutId)}`, {
+          method: "POST", body: JSON.stringify({ status }),
+        });
+        toast(`Cashout marked ${status}`);
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.assignJob = async (jobId) => {
+      const sel = document.getElementById("assign-" + jobId);
+      const contractor_id = sel ? sel.value : "";
+      if (!contractor_id) return toast("Select a contractor first", true);
+      try {
+        await apiFetch(`/api/owner/jobs/${encodeURIComponent(jobId)}/assign`, {
+          method: "POST", body: JSON.stringify({ contractor_id }),
+        });
+        toast("Job assigned");
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.decideDispute = async (jobId, uphold) => {
+      try {
+        await apiFetch(`/api/owner/disputes/${encodeURIComponent(jobId)}/decision`, {
+          method: "POST", body: JSON.stringify({ uphold }),
+        });
+        toast(uphold ? "Dispute upheld" : "Dispute rejected");
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    };
+
+    // Boot
+    if (state.token) {
+      showApp();
+      loadDashboard();
+    }
+  </script>
+</body>
+</html>

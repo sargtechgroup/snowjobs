@@ -13,6 +13,8 @@ import { ToastProvider } from "@/src/components/ui";
 import { fontAssets } from "@/src/fonts";
 import { queryClient } from "@/src/query-client";
 import { initializeRevenueCat, SubscriptionProvider } from "@/src/revenuecat";
+import { WELCOME_SEEN_KEY } from "@/src/company";
+import { storage } from "@/src/utils/storage";
 import { useTheme } from "@/src/theme";
 
 // Disable logbox errors etc so that users can see the app
@@ -35,10 +37,12 @@ function Gate() {
     if (user === undefined) return;
     const first = segments[0] as string | undefined;
     if (user === null) {
-      if (first !== "login") router.replace("/login");
+      if (first === "login" || first === "welcome") return;
+      // first visit on this phone: show the short intro before sign-in
+      storage.getItem(WELCOME_SEEN_KEY, false).then((seen) => router.replace(seen ? "/login" : "/welcome"));
     } else if (!user.role || wantRole) {
       if (first !== "role") router.replace("/role");
-    } else if (!first || first === "login" || first === "role") {
+    } else if (!first || first === "login" || first === "welcome" || first === "role") {
       router.replace(user.role === "contractor" ? "/find" : "/jobs");
     }
   }, [user, wantRole, segments, router]);

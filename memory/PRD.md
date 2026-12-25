@@ -114,3 +114,9 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
   when saved; until then falls back to the hosted sign-in page (which shows the "secured by" badge). Redirect URI to register in
   Google Cloud: https://<app host>/api/auth/google/callback. Keys NOT yet collected (use secrets card).
 - Still blocked on user: Postgres remote access (pg_hba, no SSL), Stripe Connect, GitHub push (Save to GitHub button)
+
+## Iteration 15
+- Welcome intro: `app/welcome.tsx` (3 steps, shown once before login, flag `welcome_seen` in storage); Gate in `app/_layout.tsx` routes to it.
+  Company name lives in `src/company.ts` (COMPANY_NAME = "Sarg Tech Group", guessed from the GitHub handle - confirm with user).
+- Postgres retried: still refused (pg_hba has no entry for 34.16.56.64, server rejects SSL). USE_POSTGRES stays false.
+- GitHub: agent must not run git remote/push; user has to use Save to GitHub.

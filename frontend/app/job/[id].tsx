@@ -147,6 +147,8 @@ export default function JobDetail() {
   const canAccept = user?.role === "contractor" && job.status === "open" && !isCustomer;
   const canAdjust = isAssigned && ["accepted", "in_progress"].includes(job.status);
   const done = ["completed", "paid"].includes(job.status);
+  const discountPct = job.estimate.loyalty_discount || job.estimate.referral_discount ? job.estimate.loyalty?.pct ?? 0 : 0;
+  const newPay = Math.round((job.proposed_price ?? 0) * (100 - discountPct)) / 100;
   const charged = !["open", "cancelled"].includes(job.status);
 
   return (
@@ -275,7 +277,7 @@ export default function JobDetail() {
             <Text style={[styles.lineAmt, { color: colors.brandPrimary }]} testID="job-payout">{money(job.contractor_share)}</Text>
           </View>
           <View style={styles.line}>
-            <Text style={styles.body}>{job.estimate.loyalty_discount ? "App commission (after loyalty discount)" : "App commission (30%)"}</Text>
+            <Text style={styles.body}>{discountPct ? "App commission (after the client's discount)" : "App commission (30%)"}</Text>
             <Text style={styles.lineAmt} testID="job-commission">{money(job.platform_fee)}</Text>
           </View>
           <Text style={styles.body} testID="job-payment-note">
@@ -292,9 +294,10 @@ export default function JobDetail() {
             {isCustomer ? (
               <>
                 <Text style={styles.body}>
-                  {job.proposed_price > job.price
-                    ? `Approving charges your card ${money(job.proposed_price - job.price)} more.`
-                    : `Approving refunds ${money(job.price - job.proposed_price)} to your card.`}
+                  {discountPct ? `Your ${discountPct}% discount still applies, so you would pay ${money(newPay)}. ` : ""}
+                  {newPay > job.price
+                    ? `Approving charges your card ${money(newPay - job.price)} more.`
+                    : `Approving refunds ${money(job.price - newPay)} to your card.`}
                 </Text>
                 <View style={{ flexDirection: "row", gap: space.sm }}>
                   <Button testID="price-decline-button" title="Decline" variant="ghost" style={{ flex: 1 }} loading={busy === "decline"} onPress={() => run("decline", post("price-decision", { approve: false }))} />

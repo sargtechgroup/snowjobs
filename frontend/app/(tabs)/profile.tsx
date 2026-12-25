@@ -2,7 +2,8 @@ import Ionicons from "@react-native-vector-icons/ionicons";
 import { Image } from "expo-image";
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Share, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, User } from "@/src/api";
@@ -15,6 +16,10 @@ import { usesNativeTabs } from "@/src/navigation";
 import { useSubscription } from "@/src/revenuecat";
 import { makeStyles, useTheme } from "@/src/theme";
 
+type Rewards = {
+  loyalty: { ready: boolean; jobs_to_go: number; pct: number; every: number; steps_done: number };
+  referral: { invited: number; earned: number; credits: number; code: string; pct: number; invited_by_someone: boolean; can_enter_code: boolean };
+};
 type Fav = { user_id: string; name: string; rating: number };
 
 export default function Profile() {
@@ -24,11 +29,35 @@ export default function Profile() {
   const router = useRouter();
   const toast = useToast();
   const { user, setUser, signOut, setWantRole } = useAuth();
-  const [busy, setBusy] = useState<"role" | "card" | null>(null);
+  const [busy, setBusy] = useState<"role" | "card" | "code" | null>(null);
   const isPro = user?.role === "contractor";
   const { isSubscribed } = useSubscription();
   const [favs, setFavs] = useState<Fav[]>([]);
   useFocusEffect(useCallback(() => { api<Fav[]>("/favorites").then(setFavs).catch(() => {}); }, []));
+  const [rewards, setRewards] = useState<Rewards | null>(null);
+  const [code, setCode] = useState("");
+  const loadRewards = useCallback(() => { api<Rewards>("/rewards").then(setRewards).catch(() => {}); }, []);
+  useFocusEffect(loadRewards);
+  const shareCode = async () => {
+    try {
+      await Share.share({ message: `Join me on YardHero for snow, lawn and yard work. Add my invite code ${rewards?.referral.code} in your Profile after you sign up.` });
+    } catch {
+      toast(`Your code is ${rewards?.referral.code}`, "success");
+    }
+  };
+  const redeem = async () => {
+    setBusy("code");
+    try {
+      const r = await api<{ inviter_name: string }>("/referral/redeem", { body: { code } });
+      toast(`Invite from ${r.inviter_name} added`, "success");
+      setCode("");
+      loadRewards();
+    } catch (e: any) {
+      toast(e.message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
 
   const switchRole = async () => {
@@ -72,7 +101,7 @@ export default function Profile() {
   return (
     <View style={styles.root} testID="profile-screen">
       <Header title="Profile" />
-      <ScrollView contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: bottomChrome + space.xl }}>
+      <KeyboardAwareScrollView bottomOffset={24} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: bottomChrome + space.xl }}>
         <View style={styles.card}>
           {user?.picture ? (
             <Image source={{ uri: user.picture }} style={styles.avatar} />
@@ -109,6 +138,46 @@ export default function Profile() {
             </View>
           </View>
         )}
+
+        {!isPro && rewards ? (
+          <View style={[styles.row, { flexDirection: "column" }]} testID="loyalty-card">
+            <Text style={styles.rowTitle}>{rewards.loyalty.ready ? `Your next job is ${rewards.loyalty.pct}% off` : `${rewards.loyalty.pct}% off after every ${rewards.loyalty.every} finished jobs`}</Text>
+            <View style={{ flexDirection: "row", gap: space.sm }} testID="loyalty-steps">
+              {Array.from({ length: rewards.loyalty.every }, (_, i) => {
+                const done = i < rewards.loyalty.steps_done;
+                return (
+                  <View key={i} testID={`loyalty-step-${i + 1}-${done ? "done" : "todo"}`} style={[styles.step, done && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]}>
+                    <Ionicons name={done ? "checkmark" : i === rewards.loyalty.every - 1 ? "gift-outline" : "ellipse-outline"} size={18} color={done ? colors.onBrandPrimary : colors.muted} />
+                  </View>
+                );
+              })}
+            </View>
+            <Text style={styles.email} testID="loyalty-progress-text">
+              {rewards.loyalty.ready ? "The discount is applied automatically when you post your next job." : `${rewards.loyalty.steps_done} of ${rewards.loyalty.every} done. ${rewards.loyalty.jobs_to_go} more finished job${rewards.loyalty.jobs_to_go === 1 ? "" : "s"} to go.`}
+            </Text>
+          </View>
+        ) : null}
+
+        {!isPro && rewards ? (
+          <View style={[styles.row, { flexDirection: "column" }]} testID="referral-card">
+            <Text style={styles.rowTitle}>Invite a neighbour, get {rewards.referral.pct}% off</Text>
+            <Text style={styles.email}>Share your code. When a neighbour you invited finishes their first job, your next job is {rewards.referral.pct}% off.</Text>
+            <Text style={styles.code} selectable testID="referral-code">{rewards.referral.code}</Text>
+            <Button testID="referral-share-button" title="Share my invite code" icon="share-outline" variant="secondary" onPress={shareCode} />
+            <Text style={styles.email} testID="referral-stats">
+              {rewards.referral.invited} invited · {rewards.referral.earned} finished a first job · {rewards.referral.credits} discount{rewards.referral.credits === 1 ? "" : "s"} waiting
+            </Text>
+            {rewards.referral.can_enter_code ? (
+              <>
+                <Text style={styles.rowTitle}>Were you invited?</Text>
+                <TextInput testID="referral-code-input" value={code} onChangeText={(t) => setCode(t.toUpperCase())} autoCapitalize="characters" autoCorrect={false} maxLength={12} placeholder="Neighbour's code" placeholderTextColor={colors.muted} style={styles.field} />
+                <Button testID="referral-redeem-button" title="Add invite code" variant="ghost" disabled={code.trim().length < 4} loading={busy === "code"} onPress={redeem} />
+              </>
+            ) : rewards.referral.invited_by_someone ? (
+              <Text style={styles.email} testID="referral-invited-note">You joined with a neighbour&apos;s invite code.</Text>
+            ) : null}
+          </View>
+        ) : null}
 
         {!isPro && favs.length ? (
           <View style={[styles.row, { flexDirection: "column" }]} testID="profile-favorites">
@@ -148,7 +217,7 @@ export default function Profile() {
         ) : null}
         <Button testID="switch-role-button" title={isPro ? "Switch to Client" : "Switch to Contractor"} icon="swap-horizontal" variant="secondary" onPress={switchRole} loading={busy === "role"} />
         <Button testID="sign-out-button" title="Sign out" icon="log-out-outline" variant="ghost" onPress={signOut} />
-      </ScrollView>
+      </KeyboardAwareScrollView>
     </View>
   );
 }
@@ -162,5 +231,8 @@ const useStyles = makeStyles((c) => ({
   role: { alignSelf: "flex-start", marginTop: space.sm, backgroundColor: c.brandTertiary, borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: 4 },
   roleText: { fontFamily: font.semibold, fontSize: 12, color: c.onBrandTertiary },
   row: { flexDirection: "row", gap: space.md, padding: space.lg, backgroundColor: c.surfaceSecondary, borderRadius: radius.md, borderWidth: 1, borderColor: c.border },
+  step: { flex: 1, height: 40, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, alignItems: "center", justifyContent: "center", backgroundColor: c.surface },
+  code: { fontFamily: font.extrabold, fontSize: 28, letterSpacing: 4, color: c.onSurface, textAlign: "center" },
+  field: { backgroundColor: c.surface, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, paddingHorizontal: space.lg, height: 52, fontFamily: font.semibold, fontSize: 16, color: c.onSurface },
   rowTitle: { fontFamily: font.bold, fontSize: 15, color: c.onSurface },
 }));

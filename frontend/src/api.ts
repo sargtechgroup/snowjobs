@@ -85,7 +85,7 @@ export type Job = {
   address: string;
   notes: string;
   scheduled_for: string;
-  estimate: { lines: { label: string; amount: number }[]; total: number; contractor_share: number; platform_fee: number; loyalty_discount?: number };
+  estimate: { lines: { label: string; amount: number }[]; total: number; contractor_share: number; platform_fee: number; loyalty_discount?: number; referral_discount?: number; loyalty?: { pct: number } };
   price: number;
   proposed_price: number | null;
   price_note: string;

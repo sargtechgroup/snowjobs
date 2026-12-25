@@ -40,6 +40,8 @@ INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("user_id", ASCENDING)], name="user_id", unique=True),
         IndexModel([("email", ASCENDING)], name="email_partial", unique=True,
                    partialFilterExpression={"email": {"$type": "string"}}),
+        IndexModel([("referral_code", ASCENDING)], name="referral_code", sparse=True),
+        IndexModel([("referred_by", ASCENDING)], name="referred_by", sparse=True),
     ],
     "user_sessions": [
         IndexModel([("session_token", ASCENDING)], name="token", unique=True),
@@ -294,15 +296,64 @@ async def loyalty(user_id: str) -> dict:
             "pct": round(LOYALTY_PCT * 100)}
 
 
+async def referral(user_id: str) -> dict:
+    """Invite credits: one discounted job for every invited neighbour who finished their first job."""
+    invited = await db.users.count_documents({"referred_by": user_id})
+    earned = await db.users.count_documents({"referred_by": user_id, "referral_rewarded": True})
+    used = await db.jobs.count_documents({"customer_id": user_id, "estimate.referral_discount": {"$gt": 0},
+                                          "status": {"$ne": "cancelled"}, **LIVE})
+    return {"invited": invited, "earned": earned, "credits": max(earned - used, 0)}
+
+
 async def with_loyalty(est: dict, user_id: str) -> dict:
-    """Take the loyalty discount off the client's price. The contractor's share stays 70% of the full price."""
+    """Take one discount off the client's price: the loyalty one first, otherwise an invite credit.
+    The contractor's share stays 70% of the full price; the app's share pays for it."""
     est["loyalty"] = await loyalty(user_id)
-    if est["loyalty"]["ready"]:
+    kind = "loyalty" if est["loyalty"]["ready"] else "referral" if (await referral(user_id))["credits"] else None
+    if kind:
         off = round2(est["total"] * LOYALTY_PCT)
-        est["lines"].append({"label": f"Loyalty discount (−{est['loyalty']['pct']}%)", "amount": -off})
-        est.update({"loyalty_discount": off, "total": round2(est["total"] - off),
+        label = "Loyalty discount" if kind == "loyalty" else "Neighbour invite discount"
+        est["lines"].append({"label": f"{label} (−{est['loyalty']['pct']}%)", "amount": -off})
+        est.update({f"{kind}_discount": off, "discount_kind": kind, "total": round2(est["total"] - off),
                     "platform_fee": round2(est["total"] - off - est["contractor_share"])})
     return est
+
+
+async def referral_code(user: dict) -> str:
+    if user.get("referral_code"):
+        return user["referral_code"]
+    code = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"referral_code": code}})
+    return code
+
+
+@api.get("/rewards")
+async def rewards(user=Depends(current_user)):
+    lo = await loyalty(user["id"])
+    finished = await db.jobs.count_documents({"customer_id": user["id"], "status": {"$in": ["completed", "paid"]}, **LIVE})
+    return {"loyalty": {**lo, "every": LOYALTY_EVERY, "steps_done": LOYALTY_EVERY if lo["ready"] else LOYALTY_EVERY - lo["jobs_to_go"]},
+            "referral": {**await referral(user["id"]), "code": await referral_code(user), "pct": lo["pct"],
+                         "invited_by_someone": bool(user.get("referred_by")),
+                         "can_enter_code": not user.get("referred_by") and finished == 0}}
+
+
+class RedeemIn(BaseModel):
+    code: str = Field(min_length=4, max_length=12)
+
+
+@api.post("/referral/redeem")
+async def redeem_referral(body: RedeemIn, user=Depends(current_user)):
+    """A new client enters the invite code of the neighbour who invited them."""
+    if user.get("referred_by"):
+        raise HTTPException(400, "You already entered an invite code")
+    if await db.jobs.count_documents({"customer_id": user["id"], "status": {"$in": ["completed", "paid"]}, **LIVE}):
+        raise HTTPException(400, "Invite codes are for new clients, before their first finished job")
+    inviter = await db.users.find_one({"referral_code": body.code.strip().upper()}, {"_id": 0, "user_id": 1, "name": 1})
+    if not inviter or inviter["user_id"] == user["id"]:
+        raise HTTPException(404, "That invite code isn't valid")
+    await db.users.update_one({"user_id": user["id"], "referred_by": {"$exists": False}}, {"$set": {
+        "referred_by": inviter["user_id"], "referred_at": now().isoformat()}})
+    return {"inviter_name": short_name(inviter.get("name"))}
 
 
 class EstimateIn(BaseModel):
@@ -1001,6 +1052,10 @@ async def price_decision(job_id: str, body: PriceDecisionIn, user=Depends(curren
     if not body.approve:
         return await transition(job_id, expect, {"proposed_price": None, "price_note": ""})
     s = split(job["proposed_price"])
+    if job["estimate"].get("loyalty_discount") or job["estimate"].get("referral_discount"):
+        # The client's discount carries over: they pay 15% less, the contractor still gets 70% of the full new price.
+        s["total"] = round2(s["total"] * (1 - LOYALTY_PCT))
+        s["platform_fee"] = round2(s["total"] - s["contractor_share"])
     # Clear the proposal first (so a double tap can't charge twice), then settle the difference.
     await transition(job_id, expect, {"proposed_price": None, "price_note": ""})
     diff = cents(s["total"]) - cents(job["price"])
@@ -1087,6 +1142,9 @@ async def complete_job(job_id: str, request: Request, user=Depends(current_user)
     job = await transition(job_id, {"status": "in_progress"}, {
         "completed_at": now().isoformat(), "payout_status": "held", "proposed_price": None,
         "receipt_token": secrets.token_urlsafe(24)}, "completed")
+    # First finished job of an invited client: their neighbour earns one discounted job (once).
+    await db.users.update_one({"user_id": job["customer_id"], "referred_by": {"$exists": True},
+                               "referral_rewarded": {"$ne": True}}, {"$set": {"referral_rewarded": True}})
     host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
     app.state.tasks.add(t := asyncio.create_task(send_receipt(job["id"], f"https://{host}")))
     t.add_done_callback(app.state.tasks.discard)

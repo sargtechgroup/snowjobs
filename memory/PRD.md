@@ -81,3 +81,8 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
 - Automatic storm surge (`/api/owner/auto-surge`: trigger inches, multiplier, hours; checked every 3h with the snow loop, once a day max)
 - Contractor surge banner on Find
 - Client loyalty: 15% off the job after every 5th finished job, taken from the app's share (contractor keeps 70% of full price)
+
+## Added (iteration 10)
+- Discount carries over on approved price changes (client pays 85% of new price, contractor 70% of full)
+- Client Profile: loyalty 5-step tracker (`/api/rewards`) and neighbour invites (`/api/referral/redeem`):
+  inviter gets 15% off one job when an invited new client finishes their first job; one discount per job, loyalty first

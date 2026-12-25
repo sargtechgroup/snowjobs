@@ -141,11 +141,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => sub.remove();
   }, [exchange, loadExisting]);
 
-  // Invite links (…/login?invite=CODE): remember the code, then add it to the account once signed in.
+  // Invite links (…?invite=CODE, opened in the browser or straight into the phone app):
+  // remember the code, then add it to the account once signed in.
   useEffect(() => {
-    (async () => {
+    const take = async (url: string | null) => {
       try {
-        const url = await Linking.getInitialURL();
         const invite = url ? Linking.parse(url).queryParams?.invite : null;
         if (typeof invite === "string" && invite) await storage.setItem("pending_invite", invite.toUpperCase());
         if (!userId) return;
@@ -156,7 +156,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // already used a code, not a new client, or an invalid code: nothing to do
       }
-    })();
+    };
+    Linking.getInitialURL().then(take).catch(() => {});
+    const sub = Linking.addEventListener("url", (e) => take(e.url)); // app already open when the link is tapped
+    return () => sub.remove();
   }, [userId]);
 
   const signIn = async (role: Role) => {

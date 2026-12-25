@@ -40,7 +40,7 @@ export default function Profile() {
   useFocusEffect(loadRewards);
   const shareCode = async () => {
     try {
-      await Share.share({ message: `Join me on YardHero for snow, lawn and yard work. Sign up with my link and get ${rewards?.referral.pct}% off your first job: ${BACKEND}/login?invite=${rewards?.referral.code} (or add code ${rewards?.referral.code} in your Profile).` });
+      await Share.share({ message: `Join me on YardHero for snow, lawn and yard work. Sign up with my link and get ${rewards?.referral.pct}% off your first job: ${BACKEND}/api/invite/${rewards?.referral.code} (or add code ${rewards?.referral.code} in your Profile).` });
     } catch {
       toast(`Your code is ${rewards?.referral.code}`, "success");
     }

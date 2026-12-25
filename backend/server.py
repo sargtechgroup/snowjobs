@@ -16,7 +16,8 @@ import requests
 import stripe
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.routing import APIRoute
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field
 from pymongo import ASCENDING, DESCENDING, IndexModel
@@ -30,8 +31,13 @@ from storage import APP_NAME, get_object, put_object  # noqa: E402
 from emailer import EMAIL_FROM_NAME, send_email  # noqa: E402
 
 mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+if os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD"):
+    # The app's data lives in the owner's PostgreSQL database (see pgdb.py).
+    from pgdb import Database
+    client = db = Database()
+else:  # until the PostgreSQL server accepts the app's connections (USE_POSTGRES=true), keep the built-in database
+    client = AsyncIOMotorClient(mongo_url)
+    db = client[os.environ['DB_NAME']]
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
@@ -83,7 +89,42 @@ async def health():
     return {"status": "ok"}
 
 
-api = APIRouter(prefix="/api")
+MONEY_SPLIT = ("contractor_share", "platform_fee")
+
+
+def hide_split(data, viewer_id: str):
+    """Remove the contractor's payout and the app's commission from every job the viewer is the client of."""
+    if isinstance(data, list):
+        for item in data:
+            hide_split(item, viewer_id)
+    elif isinstance(data, dict):
+        if data.get("customer_id") == viewer_id and "estimate" in data:
+            for k in MONEY_SPLIT:
+                data.pop(k, None)
+                data["estimate"].pop(k, None)
+        for v in data.values():
+            hide_split(v, viewer_id)
+    return data
+
+
+class ClientSafeRoute(APIRoute):
+    """Clients never receive what the contractor is paid. Applied to every response except the office's."""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def wrapped(request: Request) -> Response:
+            response = await handler(request)
+            viewer = getattr(request.state, "viewer_id", None)
+            if (viewer and "/owner/" not in request.url.path and isinstance(response, JSONResponse)
+                    and b"contractor_share" in response.body):
+                return JSONResponse(hide_split(json.loads(response.body), viewer), status_code=response.status_code)
+            return response
+
+        return wrapped
+
+
+api = APIRouter(prefix="/api", route_class=ClientSafeRoute)
 
 
 def now():
@@ -115,7 +156,9 @@ async def user_from_auth(authorization: Optional[str], cookie_token: Optional[st
 
 
 async def current_user(request: Request, authorization: str = Header(None)) -> dict:
-    return await user_from_auth(authorization, request.cookies.get("session_token"))
+    user = await user_from_auth(authorization, request.cookies.get("session_token"))
+    request.state.viewer_id = user["id"]
+    return user
 
 
 def public_user(u: dict) -> dict:
@@ -347,6 +390,32 @@ async def rewards(user=Depends(current_user)):
                          "can_enter_code": not user.get("referred_by") and finished == 0}}
 
 
+APP_SCHEME = "frontend"  # the "scheme" in frontend/app.json
+
+
+@api.get("/invite/{code}", response_class=HTMLResponse)
+async def invite_landing(code: str, request: Request):
+    """Shared invite link: opens the installed phone app with the code filled in; otherwise the web app."""
+    if not code.isalnum() or len(code) > 12:
+        raise HTTPException(404, "Not found")
+    code = code.upper()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    web, deep = f"https://{host}/login?invite={code}", f"{APP_SCHEME}://login?invite={code}"
+    return f"""<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YardHero invite</title></head>
+<body style="font-family:sans-serif;text-align:center;padding:48px 24px;color:#111812;background:#F7F7F5">
+<h2 style="color:#2F5233">You're invited to YardHero</h2>
+<p>Your invite code <strong>{code}</strong> gives you 15% off your first job.</p>
+<p><a id="open" href="{deep}" style="display:inline-block;padding:14px 24px;border-radius:12px;background:#2F5233;color:#fff;text-decoration:none;font-weight:bold">Open the YardHero app</a></p>
+<p><a href="{web}" style="color:#2F5233">Continue in the browser instead</a></p>
+<script>
+var phone=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+if(phone){{var t=setTimeout(function(){{location.href="{web}";}},1800);
+document.addEventListener("visibilitychange",function(){{if(document.hidden)clearTimeout(t);}});
+location.href="{deep}";}}else{{location.replace("{web}");}}
+</script></body></html>"""
+
+
 class RedeemIn(BaseModel):
     code: str = Field(min_length=4, max_length=12)
 
@@ -379,7 +448,10 @@ async def estimate_route(body: EstimateIn, authorization: str = Header(None)):
         user = await user_from_auth(authorization)
     except HTTPException:
         return est
-    return await with_loyalty(est, user["id"]) if user.get("role") == "customer" else est
+    if user.get("role") != "customer":
+        return est
+    est = await with_loyalty(est, user["id"])
+    return {k: v for k, v in est.items() if k not in MONEY_SPLIT}  # clients don't see the contractor's payout
 
 
 # ---------------------------------------------------------------- stripe helpers
@@ -1629,4 +1701,6 @@ async def shutdown_db_client():
     app.state.snow_task.cancel()
     with suppress(asyncio.CancelledError):
         await app.state.index_task
-    client.close()
+    closing = client.close()
+    if asyncio.iscoroutine(closing):
+        await closing

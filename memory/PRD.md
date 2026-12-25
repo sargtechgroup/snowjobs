@@ -92,3 +92,18 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
 - Invite links `<app url>/login?invite=CODE` (captured in src/auth.tsx, redeemed after sign-in)
 - Office "Discounts given" report (Clients tab, `rewards` in /api/owner/overview)
 - Clients no longer see the contractor's payout or the app commission (UI only; API still returns the fields)
+
+## Added (iteration 12)
+- Clients never receive contractor_share / platform_fee (ClientSafeRoute in server.py strips them from every non-owner response; /estimate too)
+- Invite landing page `/api/invite/{code}`: opens the app via scheme `frontend://login?invite=CODE`, falls back to web; app handles warm-start links
+- Requested, NOT done: move data to the user's own PostgreSQL (sargbizs_sargsnow @ 66.23.203.210). Needs full backend rewrite from MongoDB; DB password was shared in chat and should be rotated and supplied via the secure secrets card.
+
+## Database move (iteration 13)
+- Storage layer `backend/pgdb.py`: PostgreSQL, one JSONB table per collection (`yh_users`, `yh_jobs`, ...), same call style as before
+- server.py uses Postgres when POSTGRES_PASSWORD is set (host/db/user are in backend/.env), otherwise falls back to MongoDB
+- Verified end to end against a local Postgres 15 (script /tmp/pg_e2e.py pattern): full job lifecycle, Stripe charge/refund, photos, ratings, rewards, surge, concurrency on accept
+- Data is NOT migrated from MongoDB; Postgres starts with sample data only; first real sign-in becomes owner
+- backend/tests/test_yardhero.py seeds through MongoDB directly and is outdated
+- BLOCKED: sargbizs_sargsnow rejects remote connections ("no pg_hba.conf entry for host 34.16.56.64 ... no encryption").
+  Owner must allow remote access on the Postgres server. Then set USE_POSTGRES=true in backend/.env and restart. Until then USE_POSTGRES=false (MongoDB).
+- "Emergent" references: none in app text. Remaining: bundle id com.emergent.snowcrew.kws9mt (app.json, tied to RevenueCat apps), hosted Google sign-in page (auth.emergentagent.com).

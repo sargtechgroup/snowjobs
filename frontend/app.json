@@ -9,7 +9,7 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.emergent.snowcrew.kws9mt",
+      "bundleIdentifier": "com.sargtechgroup.yardhero",
       "infoPlist": {
         "NSCameraUsageDescription": "Take before and after photos of each job",
         "NSPhotoLibraryUsageDescription": "Attach before and after photos to jobs",
@@ -21,7 +21,7 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000000"
       },
-      "package": "com.emergent.snowcrew.kws9mt",
+      "package": "com.sargtechgroup.yardhero",
       "permissions": ["android.permission.CAMERA", "android.permission.READ_MEDIA_IMAGES", "android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"]
     },
     "web": {

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import hashlib
 import logging
 import os
 import secrets
@@ -9,14 +10,16 @@ from html import escape
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Literal, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 import httpx
 import requests
 import stripe
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from google.auth.transport import requests as google_requests
+from google.oauth2 import id_token as google_id_token
 from fastapi.routing import APIRoute
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field
@@ -175,14 +178,91 @@ class SessionIn(BaseModel):
     session_id: str
 
 
+# ---------------------------------------------------------------- Google sign-in (the owner's own Google client)
+def public_host(request: Request) -> str:
+    return (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+
+
+def return_uri_ok(uri: str, request: Request) -> bool:
+    """Where sign-in may send people back: this app on the web, the installed app, or Expo Go."""
+    u = urlparse(uri)
+    return (u.scheme == "https" and u.hostname == public_host(request).split(":")[0]) or u.scheme in ("frontend", "exp", "exps")
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+@api.get("/auth/google/start")
+async def google_start(return_uri: str, request: Request):
+    if not return_uri_ok(return_uri, request):
+        raise HTTPException(400, "Invalid return address")
+    client_id = os.environ.get("GOOGLE_CLIENT_ID")
+    if not (client_id and os.environ.get("GOOGLE_CLIENT_SECRET")):
+        # Own Google keys not saved yet: use the hosted sign-in page so people can still log in.
+        return RedirectResponse(f"https://auth.emergentagent.com/?redirect={quote(return_uri, safe='')}", 302)
+    state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    redirect_uri = f"https://{public_host(request)}/api/auth/google/callback"
+    await db.auth_states.insert_one({"state": digest(state), "nonce": nonce, "return_uri": return_uri,
+                                     "redirect_uri": redirect_uri, "expires_at": now() + timedelta(minutes=10)})
+    res = RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
+        "client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code", "scope": "openid email profile",
+        "state": state, "nonce": nonce, "prompt": "select_account"}), 302)
+    res.set_cookie("google_state", state, max_age=600, path="/", secure=True, httponly=True, samesite="lax")
+    return res
+
+
+@api.get("/auth/google/callback")
+async def google_callback(request: Request, code: Optional[str] = None, state: Optional[str] = None,
+                          error: Optional[str] = None):
+    cookie = request.cookies.get("google_state")
+    if not state or not cookie or not secrets.compare_digest(state, cookie):
+        raise HTTPException(400, "Sign-in could not be verified. Please try again from the app.")
+    item = await db.auth_states.find_one({"state": digest(state)}, {"_id": 0})
+    used = await db.auth_states.update_one({"state": digest(state), "used": {"$ne": True}}, {"$set": {"used": True}})
+    if not item or not used.modified_count or item["expires_at"].replace(tzinfo=item["expires_at"].tzinfo or timezone.utc) < now():
+        raise HTTPException(400, "This sign-in link has expired. Please try again from the app.")
+    if error or not code:
+        return RedirectResponse(item["return_uri"], 303)
+    async with httpx.AsyncClient(timeout=15) as c:
+        tok = await c.post("https://oauth2.googleapis.com/token", data={
+            "code": code, "client_id": os.environ["GOOGLE_CLIENT_ID"], "client_secret": os.environ["GOOGLE_CLIENT_SECRET"],
+            "redirect_uri": item["redirect_uri"], "grant_type": "authorization_code"})
+    if tok.status_code != 200:
+        logger.warning("google code exchange failed: %s", tok.status_code)
+        raise HTTPException(400, "Google sign-in failed. Please try again.")
+    try:
+        info = await run_in_threadpool(google_id_token.verify_oauth2_token, tok.json()["id_token"],
+                                       google_requests.Request(), os.environ["GOOGLE_CLIENT_ID"])
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "Google sign-in failed. Please try again.")
+    if info.get("nonce") != item["nonce"] or info.get("email_verified") is not True:
+        raise HTTPException(400, "Google sign-in failed. Please try again.")
+    one_time = "g_" + secrets.token_urlsafe(32)
+    await db.auth_codes.insert_one({"code": digest(one_time), "email": info["email"], "name": info.get("name"),
+                                    "picture": info.get("picture"), "google_sub": info["sub"],
+                                    "expires_at": now() + timedelta(minutes=2)})
+    res = RedirectResponse(f"{item['return_uri'].split('#')[0]}#session_id={one_time}", 303)
+    res.delete_cookie("google_state", path="/")
+    return res
+
+
 @api.post("/auth/session")
 async def auth_session(body: SessionIn, request: Request, response: Response):
-    async with httpx.AsyncClient(timeout=20) as c:
-        r = await c.get("https://api.emergent.sh/auth/v1/env/oauth/session-data",
-                        headers={"X-Session-ID": body.session_id})
-    if r.status_code != 200:
-        raise HTTPException(401, "Invalid session_id")
-    data = r.json()
+    if body.session_id.startswith("g_"):  # one-time code from our own Google sign-in
+        key = digest(body.session_id)
+        data = await db.auth_codes.find_one({"code": key}, {"_id": 0})
+        used = await db.auth_codes.update_one({"code": key, "used": {"$ne": True}}, {"$set": {"used": True}})
+        if not data or not used.modified_count or data["expires_at"].replace(tzinfo=data["expires_at"].tzinfo or timezone.utc) < now():
+            raise HTTPException(401, "Invalid session_id")
+        data["session_token"] = secrets.token_urlsafe(32)
+    else:
+        async with httpx.AsyncClient(timeout=20) as c:
+            r = await c.get("https://api.emergent.sh/auth/v1/env/oauth/session-data",
+                            headers={"X-Session-ID": body.session_id})
+        if r.status_code != 200:
+            raise HTTPException(401, "Invalid session_id")
+        data = r.json()
     existing = await db.users.find_one({"email": data["email"]}, {"_id": 0})
     if existing:
         user_id = existing["user_id"]

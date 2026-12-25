@@ -9,6 +9,7 @@ Changes go through connectors__revenuecat_setup and connectors__revenuecat_produ
 - Packages (package -> product_id, price):
   - $rc_monthly -> prod1643dd27f1 ($9.99 / P1M, trial: P1W)
   - $rc_annual  -> prod130b31b832 ($79.99 / P1Y, trial: P1W)
+- App IDs (bundle + package): com.sargtechgroup.yardhero (changed 2026-12-25)
 - Dashboard: https://app.revenuecat.com/projects/proj1d52b3ab
 
 One plan "YardHero Plus" (entitlement pro), gated client-side only:

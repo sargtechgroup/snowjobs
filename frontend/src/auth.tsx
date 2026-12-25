@@ -166,7 +166,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setError(null);
     await storage.setItem("pending_role", role);
     const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");
-    const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+    const authUrl = `${BACKEND}/api/auth/google/start?return_uri=${encodeURIComponent(redirectUrl)}`;
     if (Platform.OS === "web") {
       window.location.href = authUrl;
       return;

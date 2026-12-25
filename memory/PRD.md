@@ -107,3 +107,10 @@ Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample 
 - BLOCKED: sargbizs_sargsnow rejects remote connections ("no pg_hba.conf entry for host 34.16.56.64 ... no encryption").
   Owner must allow remote access on the Postgres server. Then set USE_POSTGRES=true in backend/.env and restart. Until then USE_POSTGRES=false (MongoDB).
 - "Emergent" references: none in app text. Remaining: bundle id com.emergent.snowcrew.kws9mt (app.json, tied to RevenueCat apps), hosted Google sign-in page (auth.emergentagent.com).
+
+## Iteration 14
+- App ID changed to com.sargtechgroup.yardhero (app.json; RevenueCat setup re-run with it)
+- Own Google sign-in built: `/api/auth/google/start` + `/api/auth/google/callback` (server.py). Uses GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET
+  when saved; until then falls back to the hosted sign-in page (which shows the "secured by" badge). Redirect URI to register in
+  Google Cloud: https://<app host>/api/auth/google/callback. Keys NOT yet collected (use secrets card).
+- Still blocked on user: Postgres remote access (pg_hba, no SSL), Stripe Connect, GitHub push (Save to GitHub button)

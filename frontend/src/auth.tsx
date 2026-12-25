@@ -1,0 +1,157 @@
+import * as Linking from "expo-linking";
+import * as WebBrowser from "expo-web-browser";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
+
+import { api, BACKEND, Role, setToken, setUnauthorizedHandler, TOKEN_KEY, User } from "@/src/api";
+import { storage } from "@/src/utils/storage";
+
+WebBrowser.maybeCompleteAuthSession();
+
+type Ctx = {
+  user: User | null | undefined; // undefined = loading
+  signIn: (role: Role) => Promise<void>;
+  wantRole: Role | null; // role picked on the login screen that still needs the role screen
+  setWantRole: (r: Role | null) => void;
+  signOut: () => Promise<void>;
+  refresh: () => Promise<void>;
+  setUser: (u: User) => void;
+  error: string | null;
+  busy: boolean;
+};
+
+const AuthContext = createContext<Ctx>(null as any);
+export const useAuth = () => useContext(AuthContext);
+
+const extractSessionId = (url?: string | null) => {
+  if (!url) return null;
+  const m = url.match(/[?#&]session_id=([^&#]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
+};
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUserState] = useState<User | null | undefined>(undefined);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [wantRole, setWantRole] = useState<Role | null>(null);
+  const sent = useRef(new Set<string>());
+
+  const clear = useCallback(() => {
+    setToken(null);
+    setUserState(null);
+  }, []);
+
+  useEffect(() => setUnauthorizedHandler(clear), [clear]);
+
+  const exchange = useCallback(async (sessionId: string) => {
+    if (sent.current.has(sessionId)) return true;
+    sent.current.add(sessionId);
+    setBusy(true);
+    try {
+      const res = await fetch(`${BACKEND}/api/auth/session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId }),
+      });
+      if (!res.ok) throw new Error("Sign-in failed");
+      const data = await res.json();
+      await storage.secureSet(TOKEN_KEY, data.session_token);
+      setToken(data.session_token);
+      let u: User = data.user;
+      // Apply the "Client" / "Contractor" choice made on the login screen.
+      const want = (await storage.getItem("pending_role", null)) as Role | null;
+      await storage.removeItem("pending_role");
+      if (want && want !== u.role) {
+        if (want === "customer" || u.contractor_ack) {
+          u = await api<User>("/users/role", { body: { role: want } });
+        } else {
+          setWantRole("contractor"); // needs the independent contractor confirmation first
+        }
+      }
+      setUserState(u);
+      setError(null);
+      if (Platform.OS === "web") {
+        const url = new URL(window.location.href);
+        url.hash = url.hash.replace(/session_id=[^&]+&?/, "").replace(/^#$/, "");
+        url.searchParams.delete("session_id");
+        window.history.replaceState(window.history.state, "", url.toString());
+      }
+      return true;
+    } catch {
+      setError("We couldn't sign you in. Please try again.");
+      setUserState(null);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const loadExisting = useCallback(async () => {
+    const t = await storage.secureGet(TOKEN_KEY, null);
+    if (!t) return setUserState(null);
+    setToken(t as string);
+    try {
+      setUserState(await api<User>("/auth/me"));
+    } catch {
+      setUserState((u) => (u === undefined ? null : u));
+    }
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      const initial = Platform.OS === "web" ? window.location.href : await Linking.getInitialURL();
+      const sid = extractSessionId(initial);
+      if (sid && (await exchange(sid))) return;
+      await loadExisting();
+    })();
+    if (Platform.OS === "web") return;
+    const sub = Linking.addEventListener("url", ({ url }) => {
+      const sid = extractSessionId(url);
+      if (sid) exchange(sid);
+    });
+    return () => sub.remove();
+  }, [exchange, loadExisting]);
+
+  const signIn = async (role: Role) => {
+    setError(null);
+    await storage.setItem("pending_role", role);
+    const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");
+    const authUrl = `https://auth.emergentagent.com/?redirect=${encodeURIComponent(redirectUrl)}`;
+    if (Platform.OS === "web") {
+      window.location.href = authUrl;
+      return;
+    }
+    let captured: string | null = null;
+    const sub = Linking.addEventListener("url", ({ url }) => {
+      captured = url;
+    });
+    try {
+      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
+      const url = (result.type === "success" ? result.url : null) || captured || (await Linking.getInitialURL());
+      const sid = extractSessionId(url);
+      if (sid) await exchange(sid);
+    } finally {
+      sub.remove();
+    }
+  };
+
+  const signOut = async () => {
+    try {
+      await api("/auth/logout", { method: "POST" });
+    } catch {}
+    await storage.secureRemove(TOKEN_KEY);
+    clear();
+  };
+
+  const refresh = async () => {
+    try {
+      setUserState(await api<User>("/auth/me"));
+    } catch {}
+  };
+
+  return (
+    <AuthContext.Provider value={{ user, signIn, signOut, refresh, setUser: setUserState, error, busy, wantRole, setWantRole }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}

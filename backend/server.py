@@ -1,108 +1,1013 @@
 import asyncio
-from contextlib import suppress
-from fastapi import FastAPI, APIRouter, Query
-from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-from pymongo import ASCENDING, DESCENDING, IndexModel
-import os
+import json
 import logging
-from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
+import os
 import uuid
-from datetime import datetime, timezone
+from contextlib import suppress
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import List, Literal, Optional
+from urllib.parse import urlparse
 
+import httpx
+import requests
+import stripe
+from dotenv import load_dotenv
+from fastapi import APIRouter, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response, UploadFile
+from fastapi.responses import HTMLResponse
+from motor.motor_asyncio import AsyncIOMotorClient
+from pydantic import BaseModel, Field
+from pymongo import ASCENDING, DESCENDING, IndexModel
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.cors import CORSMiddleware
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
+from storage import APP_NAME, get_object, put_object  # noqa: E402
+
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
-# One entry per collection: every field a route filters, sorts or dedupes on. Add the index in the same edit as the query.
 INDEXES: dict[str, list[IndexModel]] = {
-    "status_checks": [
-        IndexModel([("id", ASCENDING)], name="id", unique=True),
-        IndexModel([("timestamp", DESCENDING)], name="timestamp_desc"),
+    "users": [
+        IndexModel([("user_id", ASCENDING)], name="user_id", unique=True),
+        IndexModel([("email", ASCENDING)], name="email_partial", unique=True,
+                   partialFilterExpression={"email": {"$type": "string"}}),
     ],
+    "user_sessions": [
+        IndexModel([("session_token", ASCENDING)], name="token", unique=True),
+        IndexModel([("user_id", ASCENDING)], name="user_id"),
+        IndexModel([("expires_at", ASCENDING)], name="ttl", expireAfterSeconds=0),
+    ],
+    "jobs": [
+        IndexModel([("id", ASCENDING)], name="id", unique=True),
+        IndexModel([("customer_id", ASCENDING), ("created_at", DESCENDING)], name="customer"),
+        IndexModel([("contractor_id", ASCENDING), ("created_at", DESCENDING)], name="contractor"),
+        IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="status"),
+    ],
+    "payment_transactions": [
+        IndexModel([("session_id", ASCENDING)], name="session_id", unique=True),
+        IndexModel([("stripe_payment_intent_id", ASCENDING)], name="pi"),
+    ],
+    "files": [IndexModel([("storage_path", ASCENDING)], name="path")],
 }
 
 
 async def ensure_indexes() -> None:
     for collection, models in INDEXES.items():
-        for model in models:  # one at a time so a bad spec skips only itself
+        for model in models:
             try:
                 await db[collection].create_indexes([model])
-            except Exception as exc:  # never block boot on an index; the log line names what to fix
-                logging.getLogger(__name__).error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
+            except Exception as exc:
+                logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
 
-# Create the main app without a prefix
+
 app = FastAPI()
 
-# Probe endpoint for the deployer and pod health checks: root-level (not /api), no DB call.
+
 @app.get("/health", include_in_schema=False)
 @app.head("/health", include_in_schema=False)
 async def health():
     return {"status": "ok"}
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+
+api = APIRouter(prefix="/api")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+def now():
+    return datetime.now(timezone.utc)
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
+# ---------------------------------------------------------------- auth
+async def user_from_auth(authorization: Optional[str], cookie_token: Optional[str] = None) -> dict:
+    token = cookie_token
+    if not token and authorization and authorization.startswith("Bearer "):
+        token = authorization[7:]
+    if not token:
+        raise HTTPException(401, "Not authenticated")
+    sess = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+    if not sess:
+        raise HTTPException(401, "Invalid session")
+    exp = sess["expires_at"]
+    if isinstance(exp, str):
+        exp = datetime.fromisoformat(exp)
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    if exp < now():
+        raise HTTPException(401, "Session expired")
+    user = await db.users.find_one({"user_id": sess["user_id"]}, {"_id": 0})
+    if not user:
+        raise HTTPException(401, "User not found")
+    user["id"] = user["user_id"]
+    return user
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks(limit: int = Query(20, ge=1, le=100)):
-    status_checks = await db.status_checks.find({}, {"_id": 0}).sort("timestamp", -1).limit(limit).to_list(limit)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+async def current_user(request: Request, authorization: str = Header(None)) -> dict:
+    return await user_from_auth(authorization, request.cookies.get("session_token"))
 
-# Include the router in the main app
-app.include_router(api_router)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_credentials=True,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+def public_user(u: dict) -> dict:
+    return {k: u.get(k) for k in ("user_id", "email", "name", "picture", "role", "payouts_enabled", "vetting_status", "card")} | {
+        "payout_account_connected": bool(u.get("stripe_account_id")),
+        "is_owner": bool(u.get("is_owner")),
+        "rating": u.get("rating", 5.0), "rating_count": u.get("rating_count", 0),
+        "contractor_ack": bool(u.get("independent_contractor_ack_at")),
+        "has_card": bool(u.get("payment_method_id")) or (bool(u.get("is_demo")) and test_mode())}
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
+
+class SessionIn(BaseModel):
+    session_id: str
+
+
+@api.post("/auth/session")
+async def auth_session(body: SessionIn, request: Request, response: Response):
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.get("https://api.emergent.sh/auth/v1/env/oauth/session-data",
+                        headers={"X-Session-ID": body.session_id})
+    if r.status_code != 200:
+        raise HTTPException(401, "Invalid session_id")
+    data = r.json()
+    existing = await db.users.find_one({"email": data["email"]}, {"_id": 0})
+    if existing:
+        user_id = existing["user_id"]
+        await db.users.update_one({"user_id": user_id}, {"$set": {"name": data.get("name"), "picture": data.get("picture")}})
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        # The first real person to sign in becomes the owner (approves contractors, edits rates).
+        is_owner = not await db.users.find_one({"is_owner": True, "is_demo": {"$ne": True}})
+        await db.users.insert_one({"user_id": user_id, "email": data["email"], "name": data.get("name"),
+                                   "picture": data.get("picture"), "role": None, "is_owner": is_owner, "created_at": now()})
+    token = data["session_token"]
+    await db.user_sessions.update_one({"session_token": token}, {"$set": {
+        "session_token": token, "user_id": user_id, "expires_at": now() + timedelta(days=7), "created_at": now()}},
+        upsert=True)
+    if request.headers.get("origin"):
+        response.set_cookie("session_token", token, httponly=True, secure=True, samesite="none", path="/",
+                            max_age=7 * 24 * 3600)
+    user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    return {"session_token": token, "user": public_user(user)}
+
+
+@api.get("/auth/me")
+async def me(user=Depends(current_user)):
+    return public_user(user)
+
+
+@api.post("/auth/logout")
+async def logout(request: Request, response: Response, authorization: str = Header(None)):
+    token = request.cookies.get("session_token") or (authorization[7:] if authorization and authorization.startswith("Bearer ") else None)
+    if token:
+        await db.user_sessions.delete_one({"session_token": token})
+    response.delete_cookie("session_token", path="/")
+    return {"ok": True}
+
+
+class RoleIn(BaseModel):
+    role: Literal["customer", "contractor"]
+    independent_contractor_ack: bool = False
+
+
+@api.post("/users/role")
+async def set_role(body: RoleIn, user=Depends(current_user)):
+    """Switch the active role. One account can be both a client and a contractor."""
+    changes = {"role": body.role}
+    if body.role == "contractor":
+        if body.independent_contractor_ack:
+            changes["independent_contractor_ack_at"] = now().isoformat()
+        elif not user.get("independent_contractor_ack_at"):
+            raise HTTPException(400, "Please confirm you work as an independent contractor")
+    await db.users.update_one({"user_id": user["id"]}, {"$set": changes})
+    user.update(changes)
+    return public_user(user)
+
+
+def require_role(user: dict, role: str):
+    if user.get("role") != role:
+        raise HTTPException(403, f"Only {role}s can do this")
+
+
+def require_contractor(user: dict):
+    require_role(user, "contractor")
+    if user.get("vetting_status") != "approved":
+        raise HTTPException(403, "Your contractor application must be approved first")
+
+
+def require_owner(user: dict):
+    if not user.get("is_owner"):
+        raise HTTPException(403, "Only the app owner can do this")
+
+
+# ---------------------------------------------------------------- pricing
+CONTRACTOR_SHARE = 0.70
+# Defaults based on typical US per-visit prices; the owner can edit them in the app.
+DEFAULT_SERVICES = {
+    "snow": {"label": "Snow Shoveling", "rate": 0.08, "minimum": 45},
+    "lawn": {"label": "Lawn Mowing", "rate": 0.012, "minimum": 40},
+    "yard": {"label": "Yard Maintenance", "rate": 0.04, "minimum": 60},
+}
+CONDITIONS = {
+    "ice": {"label": "Ice", "pct": 0.25, "services": ["snow"]},
+    "heavy_snow": {"label": "Heavy snow (6\"+)", "pct": 0.30, "services": ["snow"]},
+    "salt": {"label": "Salt / de-icer", "pct": 0.10, "services": ["snow"]},
+    "overgrown": {"label": "Overgrown", "pct": 0.35, "services": ["lawn", "yard"]},
+    "leaves": {"label": "Leaf cleanup", "pct": 0.20, "services": ["lawn", "yard"]},
+    "slope": {"label": "Steep slope", "pct": 0.15, "services": ["snow", "lawn", "yard"]},
+    "debris": {"label": "Debris haul-away", "pct": 0.20, "services": ["yard"]},
+}
+
+
+def round2(x: float) -> float:
+    return round(x + 1e-9, 2)
+
+
+def cents(x: float) -> int:
+    return int(round(x * 100))
+
+
+def split(total: float) -> dict:
+    share = round2(total * CONTRACTOR_SHARE)
+    return {"total": round2(total), "contractor_share": share, "platform_fee": round2(total - share)}
+
+
+async def get_pricing() -> dict:
+    doc = await db.settings.find_one({"key": "pricing"}, {"_id": 0}) or {}
+    saved = doc.get("services", {})
+    services = {k: {**v, **{f: saved[k][f] for f in ("rate", "minimum") if f in saved.get(k, {})}}
+                for k, v in DEFAULT_SERVICES.items()}
+    return {"services": services, "updated_at": doc.get("updated_at")}
+
+
+def estimate(services: dict, service: str, sqft: int, conditions: list[str]) -> dict:
+    if service not in services:
+        raise HTTPException(400, "Unknown service")
+    s = services[service]
+    base = max(s["minimum"], sqft * s["rate"])
+    valid = [c for c in conditions if c in CONDITIONS and service in CONDITIONS[c]["services"]]
+    lines = [{"label": f"{s['label']} · {sqft:,} sq ft", "amount": round2(base)}]
+    extra = 0.0
+    for c in valid:
+        amt = base * CONDITIONS[c]["pct"]
+        extra += amt
+        lines.append({"label": f"{CONDITIONS[c]['label']} (+{int(CONDITIONS[c]['pct'] * 100)}%)", "amount": round2(amt)})
+    return {"service": service, "sqft": sqft, "conditions": valid, "lines": lines, **split(base + extra)}
+
+
+@api.get("/pricing")
+async def pricing():
+    return {**await get_pricing(), "conditions": CONDITIONS, "contractor_share": CONTRACTOR_SHARE}
+
+
+class EstimateIn(BaseModel):
+    service: str
+    sqft: int = Field(ge=50, le=200000)
+    conditions: List[str] = []
+
+
+@api.post("/estimate")
+async def estimate_route(body: EstimateIn):
+    return estimate((await get_pricing())["services"], body.service, body.sqft, body.conditions)
+
+
+# ---------------------------------------------------------------- stripe helpers
+def stripe_ready() -> None:
+    key = os.environ.get("STRIPE_SECRET_KEY")
+    if not key:
+        raise HTTPException(503, "Payments are not configured yet")
+    stripe.api_key = key
+
+
+def test_mode() -> bool:
+    return "_test_" in (os.environ.get("STRIPE_SECRET_KEY") or "")
+
+
+class OriginIn(BaseModel):
+    origin_url: str
+
+
+def check_origin(origin_url: str, request: Request) -> None:
+    # Behind the ingress request.url carries the internal host, so also accept the forwarded public host.
+    h = request.headers
+    allowed = {request.url.hostname, urlparse(h.get("origin") or "").hostname}
+    for name in ("x-forwarded-host", "host"):
+        for v in (h.get(name) or "").split(","):
+            if v.strip():
+                allowed.add(v.strip().split(":")[0])
+    u = urlparse(origin_url)
+    if u.scheme != "https" or u.hostname not in allowed:
+        raise HTTPException(400, "Invalid origin_url")
+
+
+async def stripe_customer(user: dict) -> str:
+    if user.get("stripe_customer_id"):
+        return user["stripe_customer_id"]
+    stripe_ready()
+    c = await run_in_threadpool(lambda: stripe.Customer.create(
+        email=user.get("email"), name=user.get("name"), metadata={"user_id": user["user_id"]}))
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"stripe_customer_id": c.id}})
+    user["stripe_customer_id"] = c.id
+    return c.id
+
+
+async def card_for(user: dict) -> tuple[str, str]:
+    """Customer + saved card of a client. Sample/test people get Stripe's test card in test mode."""
+    if user.get("payment_method_id"):
+        return user["stripe_customer_id"], user["payment_method_id"]
+    if user.get("is_demo") and test_mode():
+        try:
+            cust = await stripe_customer(user)
+            pm = await run_in_threadpool(lambda: stripe.PaymentMethod.attach("pm_card_visa", customer=cust))
+        except stripe.StripeError as e:
+            logger.warning("sample card failed: %s", e)
+            raise HTTPException(502, "Could not set up the sample card")
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {
+            "payment_method_id": pm.id, "card": {"brand": "visa", "last4": "4242"}}})
+        return cust, pm.id
+    raise HTTPException(402, "Add a payment method first")
+
+
+async def charge(job: dict, amount_cents: int, what: str) -> str:
+    customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
+    cust, pm = await card_for(customer)
+    stripe_ready()
+    try:
+        pi = await run_in_threadpool(lambda: stripe.PaymentIntent.create(
+            amount=amount_cents, currency="usd", customer=cust, payment_method=pm, off_session=True, confirm=True,
+            transfer_group=job["id"], description=f"{job['service_label']} – {job['address']} ({what})",
+            metadata={"job_id": job["id"], "user_id": job["customer_id"]}))
+    except stripe.StripeError as e:
+        logger.warning("charge for job %s failed: %s", job["id"], e)
+        raise HTTPException(402, "The client's card could not be charged")
+    if pi.status != "succeeded":
+        raise HTTPException(402, "The client's card could not be charged")
+    await db.payment_transactions.insert_one({
+        "session_id": pi.id, "stripe_payment_intent_id": pi.id, "user_id": job["customer_id"], "job_id": job["id"],
+        "amount_cents": amount_cents, "currency": "usd", "kind": what, "status": "completed", "payment_status": "paid",
+        "created_at": now(), "updated_at": now()})
+    await db.jobs.update_one({"id": job["id"]}, {"$push": {"payment_intents": {"id": pi.id, "amount_cents": amount_cents}}})
+    return pi.id
+
+
+async def refund(job: dict, amount_cents: Optional[int] = None) -> None:
+    """Refund amount_cents (or everything) across the job's charges."""
+    stripe_ready()
+    left = amount_cents
+    for p in job.get("payment_intents") or []:
+        amt = p["amount_cents"] if left is None else min(left, p["amount_cents"])
+        if amt <= 0:
+            continue
+        await run_in_threadpool(lambda p=p, amt=amt: stripe.Refund.create(payment_intent=p["id"], amount=amt))
+        if left is not None:
+            left -= amt
+
+
+# ---------------------------------------------------------------- client card on file
+@api.post("/payments/card-setup")
+async def card_setup(body: OriginIn, request: Request, user=Depends(current_user)):
+    check_origin(body.origin_url, request)
+    stripe_ready()
+    try:
+        cust = await stripe_customer(user)
+        s = await run_in_threadpool(lambda: stripe.checkout.Session.create(
+            mode="setup", customer=cust, payment_method_types=["card"],
+            success_url=f"{body.origin_url}/payment/success", cancel_url=f"{body.origin_url}/payment/cancel",
+            metadata={"user_id": user["id"]}))
+    except stripe.StripeError as e:
+        logger.warning("card setup failed: %s", e)
+        raise HTTPException(502, "Could not start card setup, try again")
+    await db.users.update_one({"user_id": user["id"]}, {"$set": {"card_setup_session": s.id}})
+    return {"url": s.url}
+
+
+async def save_card(session_id: str) -> None:
+    s = await run_in_threadpool(lambda: stripe.checkout.Session.retrieve(session_id, expand=["setup_intent.payment_method"]))
+    if s.status != "complete" or not s.setup_intent or not s.setup_intent.payment_method:
+        return
+    pm = s.setup_intent.payment_method
+    await db.users.update_one({"stripe_customer_id": s.customer, "card_setup_session": session_id}, {"$set": {
+        "payment_method_id": pm.id, "card": {"brand": pm.card.brand, "last4": pm.card.last4}, "card_setup_session": None}})
+
+
+@api.post("/payments/card-refresh")
+async def card_refresh(user=Depends(current_user)):
+    if user.get("card_setup_session"):
+        stripe_ready()
+        try:
+            await save_card(user["card_setup_session"])
+        except stripe.StripeError as e:
+            logger.warning("card refresh failed: %s", e)
+        user = {**await db.users.find_one({"user_id": user["id"]}, {"_id": 0}), "id": user["id"]}
+    return public_user(user)
+
+
+@api.get("/payment/success", response_class=HTMLResponse)
+@api.get("/payment/cancel", response_class=HTMLResponse)
+async def payment_return():
+    return "<html><body style='font-family:sans-serif;text-align:center;padding:48px'>" \
+           "<p>You can close this window and return to the app.</p></body></html>"
+
+
+# ---------------------------------------------------------------- jobs
+class JobIn(EstimateIn):
+    address: str = Field(min_length=3, max_length=200)
+    notes: str = Field("", max_length=1000)
+    scheduled_for: str = Field("", max_length=60)
+
+
+LIVE = {"is_deleted": {"$ne": True}}
+
+
+async def geocode(address: str) -> Optional[tuple[float, float]]:
+    try:
+        async with httpx.AsyncClient(timeout=6) as c:
+            r = await c.get("https://nominatim.openstreetmap.org/search",
+                            params={"q": address, "format": "json", "limit": 1},
+                            headers={"User-Agent": "YardHero/1.0"})
+        hit = r.json()[0]
+        return float(hit["lat"]), float(hit["lon"])
+    except Exception:
+        return None
+
+
+async def get_job(job_id: str) -> dict:
+    job = await db.jobs.find_one({"id": job_id, **LIVE}, {"_id": 0})
+    if not job:
+        raise HTTPException(404, "Job not found")
+    return job
+
+
+def can_view(job: dict, user: dict) -> bool:
+    return (job["customer_id"] == user["id"] or job.get("contractor_id") == user["id"] or bool(user.get("is_owner"))
+            or (job["status"] == "open" and user.get("role") == "contractor" and user.get("vetting_status") == "approved"))
+
+
+def new_job(customer: dict, body: dict, est: dict, services: dict, pos: Optional[tuple[float, float]]) -> dict:
+    ts = now().isoformat()
+    return {
+        "id": str(uuid.uuid4()), "customer_id": customer["user_id"], "customer_name": customer.get("name"),
+        "contractor_id": None, "contractor_name": None,
+        "service": body["service"], "service_label": services[body["service"]]["label"],
+        "sqft": body["sqft"], "conditions": est["conditions"], "address": body["address"].strip(),
+        "notes": body.get("notes", "").strip(), "scheduled_for": body.get("scheduled_for", "").strip(),
+        "lat": pos[0] if pos else None, "lng": pos[1] if pos else None,
+        "estimate": est, "price": est["total"], "proposed_price": None, "price_note": "",
+        **{k: est[k] for k in ("contractor_share", "platform_fee")},
+        "before_photo": None, "after_photo": None, "status": "open", "payment_intents": [],
+        "payout_status": None, "is_demo": bool(customer.get("is_demo")), "is_deleted": False,
+        "created_at": ts, "updated_at": ts, "history": [{"status": "open", "at": ts}],
+    }
+
+
+@api.post("/jobs")
+async def create_job(body: JobIn, user=Depends(current_user)):
+    require_role(user, "customer")
+    await card_for(user)  # a card must be on file: it is charged when a contractor accepts
+    services = (await get_pricing())["services"]
+    est = estimate(services, body.service, body.sqft, body.conditions)
+    job = new_job(user, body.model_dump(), est, services, await geocode(body.address))
+    await db.jobs.insert_one(job.copy())
+    return job
+
+
+@api.get("/jobs/mine")
+async def my_jobs(user=Depends(current_user)):
+    field = "customer_id" if user.get("role") == "customer" else "contractor_id"
+    return await db.jobs.find({field: user["id"], **LIVE}, {"_id": 0}).sort("created_at", -1).to_list(200)
+
+
+@api.get("/jobs/open")
+async def open_jobs(service: Optional[str] = None, user=Depends(current_user)):
+    require_contractor(user)
+    q = {"status": "open", "customer_id": {"$ne": user["id"]}, **LIVE}
+    if service:
+        q["service"] = service
+    return await db.jobs.find(q, {"_id": 0}).sort("created_at", -1).to_list(200)
+
+
+@api.get("/jobs/{job_id}")
+async def job_detail(job_id: str, user=Depends(current_user)):
+    job = await get_job(job_id)
+    if not can_view(job, user):
+        raise HTTPException(404, "Job not found")
+    return job
+
+
+async def transition(job_id: str, expect: dict, changes: dict, status: Optional[str] = None) -> dict:
+    upd = {"$set": {**changes, "updated_at": now().isoformat()}}
+    if status:
+        upd["$set"]["status"] = status
+        upd["$push"] = {"history": {"status": status, "at": now().isoformat()}}
+    res = await db.jobs.update_one({"id": job_id, **LIVE, **expect}, upd)
+    if not res.modified_count:
+        raise HTTPException(409, "Job changed, please refresh")
+    return await get_job(job_id)
+
+
+async def assign_job(job_id: str, contractor: dict) -> dict:
+    job = await get_job(job_id)
+    if job["customer_id"] == contractor["user_id"]:
+        raise HTTPException(400, "A contractor can't take their own job")
+    # Claim the job first so two contractors can't both trigger a charge, then charge the client's saved card.
+    job = await transition(job_id, {"status": "open"}, {
+        "contractor_id": contractor["user_id"], "contractor_name": contractor.get("name"),
+        "contractor_rating": contractor.get("rating", 5.0)}, "accepted")
+    try:
+        await charge(job, cents(job["price"]), "job accepted")
+    except HTTPException:
+        await db.jobs.update_one({"id": job_id}, {
+            "$set": {"status": "open", "contractor_id": None, "contractor_name": None, "updated_at": now().isoformat()},
+            "$push": {"history": {"status": "open", "at": now().isoformat()}}})
+        raise HTTPException(402, "The client's card could not be charged, so this job can't be accepted right now")
+    return await transition(job_id, {}, {"paid_at": now().isoformat()})
+
+
+@api.post("/jobs/{job_id}/accept")
+async def accept_job(job_id: str, user=Depends(current_user)):
+    require_contractor(user)
+    return await assign_job(job_id, user)
+
+
+# ---------------------------------------------------------------- ratings + disputes
+async def refresh_rating(contractor_id: str) -> None:
+    """Everyone starts at 5.0; the score is the average of client ratings, minus ratings removed after a dispute."""
+    jobs = await db.jobs.find({"contractor_id": contractor_id, "rating.stars": {"$exists": True},
+                               "dispute.status": {"$ne": "upheld"}, **LIVE}, {"_id": 0, "rating": 1}).to_list(2000)
+    stars = [j["rating"]["stars"] for j in jobs]
+    await db.users.update_one({"user_id": contractor_id}, {"$set": {
+        "rating": round(sum(stars) / len(stars), 2) if stars else 5.0, "rating_count": len(stars)}})
+
+
+class RatingIn(BaseModel):
+    stars: int = Field(ge=1, le=5)
+    comment: str = Field("", max_length=500)
+
+
+@api.post("/jobs/{job_id}/rate")
+async def rate_job(job_id: str, body: RatingIn, user=Depends(current_user)):
+    job = await get_job(job_id)
+    if job["customer_id"] != user["id"]:
+        raise HTTPException(404, "Job not found")
+    job = await transition(job_id, {"status": {"$in": ["completed", "paid"]}, "rating": {"$exists": False}}, {
+        "rating": {"stars": body.stars, "comment": body.comment.strip(), "at": now().isoformat()}})
+    await refresh_rating(job["contractor_id"])
+    return job
+
+
+class DisputeIn(BaseModel):
+    reason: str = Field(min_length=10, max_length=1000)
+
+
+@api.post("/jobs/{job_id}/dispute")
+async def dispute_rating(job_id: str, body: DisputeIn, user=Depends(current_user)):
+    job = await get_job(job_id)
+    assigned(job, user)
+    return await transition(job_id, {"rating": {"$exists": True}, "dispute": {"$exists": False}}, {
+        "dispute": {"reason": body.reason.strip(), "status": "open", "at": now().isoformat()}})
+
+
+@api.post("/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str, user=Depends(current_user)):
+    job = await get_job(job_id)
+    if job["customer_id"] != user["id"]:
+        raise HTTPException(404, "Job not found")
+    job = await transition(job_id, {"status": {"$in": ["open", "accepted"]}}, {}, "cancelled")
+    if job.get("payment_intents"):
+        try:
+            await refund(job)
+            state = "refunded"
+        except stripe.StripeError as e:
+            logger.error("refund for job %s failed: %s", job_id, e)
+            state = "failed"
+        job = await transition(job_id, {}, {"refund_status": state})
+    return job
+
+
+class AdjustIn(BaseModel):
+    price: float = Field(gt=0, le=100000)
+    note: str = Field("", max_length=300)
+
+
+def assigned(job: dict, user: dict):
+    if job.get("contractor_id") != user["id"]:
+        raise HTTPException(404, "Job not found")
+
+
+@api.post("/jobs/{job_id}/adjust-price")
+async def adjust_price(job_id: str, body: AdjustIn, user=Depends(current_user)):
+    job = await get_job(job_id)
+    assigned(job, user)
+    return await transition(job_id, {"status": {"$in": ["accepted", "in_progress"]}},
+                            {"proposed_price": round2(body.price), "price_note": body.note.strip()})
+
+
+class PriceDecisionIn(BaseModel):
+    approve: bool
+
+
+@api.post("/jobs/{job_id}/price-decision")
+async def price_decision(job_id: str, body: PriceDecisionIn, user=Depends(current_user)):
+    job = await get_job(job_id)
+    if job["customer_id"] != user["id"]:
+        raise HTTPException(404, "Job not found")
+    if job.get("proposed_price") is None:
+        raise HTTPException(400, "No price change to review")
+    expect = {"status": {"$in": ["accepted", "in_progress"]}, "proposed_price": job["proposed_price"]}
+    if not body.approve:
+        return await transition(job_id, expect, {"proposed_price": None, "price_note": ""})
+    s = split(job["proposed_price"])
+    # Clear the proposal first (so a double tap can't charge twice), then settle the difference.
+    await transition(job_id, expect, {"proposed_price": None, "price_note": ""})
+    diff = cents(s["total"]) - cents(job["price"])
+    try:
+        if diff > 0:
+            await charge(job, diff, "price change")
+        elif diff < 0:
+            await refund(job, -diff)
+    except (HTTPException, stripe.StripeError) as e:
+        logger.warning("price change for job %s failed: %s", job_id, e)
+        raise HTTPException(402, "Your card could not be charged for the new price, so the price was not changed")
+    return await transition(job_id, {}, {"price": s["total"], "contractor_share": s["contractor_share"],
+                                         "platform_fee": s["platform_fee"]})
+
+
+MIME = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp", "heic": "image/heic"}
+MAX_BYTES = 15 * 1024 * 1024
+
+
+async def store_image(file: UploadFile, folder: str, owner_id: str, extra: dict) -> str:
+    data = await file.read()
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "Photo is too large")
+    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else "jpg"
+    ext = ext if ext in MIME else "jpg"
+    ctype = file.content_type if (file.content_type or "").startswith("image/") else MIME[ext]
+    try:
+        result = await run_in_threadpool(put_object, f"{APP_NAME}/{folder}/{uuid.uuid4()}.{ext}", data, ctype)
+    except requests.HTTPError as e:
+        code = e.response.status_code if e.response is not None else 500
+        raise HTTPException(503 if code >= 500 else 400, "Photo storage is unavailable right now")
+    await db.files.insert_one({"id": str(uuid.uuid4()), "owner_id": owner_id, "storage_path": result["path"],
+                               "content_type": ctype, "size": result.get("size"), "is_deleted": False,
+                               "created_at": now().isoformat(), **extra})
+    return result["path"]
+
+
+@api.post("/jobs/{job_id}/photo")
+async def upload_photo(job_id: str, kind: str = Form(...), file: UploadFile = File(...), user=Depends(current_user)):
+    if kind not in ("before", "after"):
+        raise HTTPException(400, "kind must be before or after")
+    job = await get_job(job_id)
+    assigned(job, user)
+    allowed = {"before": ["accepted", "in_progress"], "after": ["in_progress"]}[kind]
+    if job["status"] not in allowed:
+        raise HTTPException(400, "Start the job before adding the after photo" if kind == "after" else "Photo not allowed now")
+    path = await store_image(file, f"jobs/{job_id}/{kind}", user["id"], {"job_id": job_id})
+    return await transition(job_id, {}, {f"{kind}_photo": {"path": path, "at": now().isoformat()}})
+
+
+@api.get("/files/{path:path}")
+async def download(path: str, request: Request, authorization: str = Header(None), auth: str = Query(None)):
+    user = await user_from_auth(authorization or (f"Bearer {auth}" if auth else None), request.cookies.get("session_token"))
+    rec = await db.files.find_one({"storage_path": path, "is_deleted": False}, {"_id": 0})
+    if not rec:
+        raise HTTPException(404, "File not found")
+    if rec.get("job_id"):
+        job = await get_job(rec["job_id"])
+        ok = user["id"] in (job["customer_id"], job.get("contractor_id")) or bool(user.get("is_owner"))
+    else:  # contractor ID photo: the contractor and the owner only
+        ok = user["id"] == rec["owner_id"] or bool(user.get("is_owner"))
+    if not ok:
+        raise HTTPException(404, "File not found")
+    data, ctype = await run_in_threadpool(get_object, path)
+    return Response(content=data, media_type=rec.get("content_type", ctype),
+                    headers={"Cache-Control": "private, max-age=86400"})
+
+
+@api.post("/jobs/{job_id}/start")
+async def start_job(job_id: str, user=Depends(current_user)):
+    job = await get_job(job_id)
+    assigned(job, user)
+    if not job.get("before_photo"):
+        raise HTTPException(400, "Take a before photo first")
+    return await transition(job_id, {"status": "accepted"}, {}, "in_progress")
+
+
+@api.post("/jobs/{job_id}/complete")
+async def complete_job(job_id: str, user=Depends(current_user)):
+    job = await get_job(job_id)
+    assigned(job, user)
+    if not job.get("after_photo"):
+        raise HTTPException(400, "Take an after photo first")
+    return await transition(job_id, {"status": "in_progress"},
+                            {"completed_at": now().isoformat(), "payout_status": "held", "proposed_price": None}, "completed")
+
+
+# ---------------------------------------------------------------- stripe webhook
+@api.post("/stripe/webhook")
+async def stripe_webhook(request: Request):
+    stripe_ready()
+    payload, secret = await request.body(), os.environ.get("STRIPE_WEBHOOK_SECRET")
+    try:
+        if secret:
+            event = stripe.Webhook.construct_event(payload, request.headers.get("stripe-signature", ""), secret)
+        else:
+            event = await run_in_threadpool(stripe.Event.retrieve, json.loads(payload)["id"])
+    except (ValueError, KeyError, TypeError, stripe.SignatureVerificationError, stripe.InvalidRequestError):
+        raise HTTPException(400, "Invalid event")
+    event = event.to_dict()
+    obj, t = event["data"]["object"], event["type"]
+    if t == "checkout.session.completed" and obj.get("mode") == "setup":
+        await save_card(obj["id"])
+    elif t == "charge.refunded":
+        state = "refunded" if obj.get("refunded") else "partially_refunded"
+        await db.payment_transactions.update_one(
+            {"stripe_payment_intent_id": obj.get("payment_intent")},
+            {"$set": {"status": state, "payment_status": state, "updated_at": now()}})
+    elif t == "account.updated":
+        await db.users.update_one({"stripe_account_id": obj["id"]},
+                                  {"$set": {"payouts_enabled": bool(obj.get("payouts_enabled"))}})
+    return {"received": True}
+
+
+# ---------------------------------------------------------------- contractor vetting
+@api.post("/contractor/apply")
+async def contractor_apply(phone: str = Form(..., min_length=7, max_length=30),
+                           experience: str = Form(..., min_length=10, max_length=1000),
+                           file: UploadFile = File(...), user=Depends(current_user)):
+    require_role(user, "contractor")
+    if user.get("vetting_status") in ("pending", "approved"):
+        raise HTTPException(400, "You have already applied")
+    path = await store_image(file, f"vetting/{user['id']}", user["id"], {"kind": "id"})
+    changes = {"vetting_status": "pending", "vetting": {
+        "phone": phone.strip(), "experience": experience.strip(), "id_photo": path, "submitted_at": now().isoformat()}}
+    await db.users.update_one({"user_id": user["id"]}, {"$set": changes})
+    user.update(changes)
+    return public_user(user)
+
+
+# ---------------------------------------------------------------- contractor earnings + cashout
+FIRST_CASHOUT_WAIT = timedelta(days=7)
+CASHOUT_WAIT = timedelta(hours=24)
+DONE = {"status": {"$in": ["completed", "paid"]}, "payment_intents.0": {"$exists": True}}
+
+
+async def earned_jobs(user_id: str) -> list[dict]:
+    """Finished, charged jobs with the time each one's money unlocks: 24h after the job,
+    but never earlier than 7 days after the contractor's first finished job."""
+    jobs = await db.jobs.find({"contractor_id": user_id, **DONE, **LIVE}, {"_id": 0}).sort("updated_at", -1).to_list(1000)
+    done_at = {j["id"]: datetime.fromisoformat(j.get("completed_at") or j["updated_at"]) for j in jobs}
+    first = min(done_at.values(), default=None)
+    for j in jobs:
+        j["available_at"] = max(done_at[j["id"]] + CASHOUT_WAIT, first + FIRST_CASHOUT_WAIT).isoformat()
+        if j.get("payout_status") not in ("requested", "paid"):
+            j["payout_status"] = "available" if j["available_at"] <= now().isoformat() else "held"
+    return jobs
+
+
+@api.get("/contractor/earnings")
+async def earnings(user=Depends(current_user)):
+    require_role(user, "contractor")
+    jobs = await earned_jobs(user["id"])
+    total = lambda state: round2(sum(j["contractor_share"] for j in jobs if j["payout_status"] == state))  # noqa: E731
+    week_ago = (now() - timedelta(days=7)).isoformat()
+    held = [j["available_at"] for j in jobs if j["payout_status"] == "held"]
+    return {
+        "total_earned": round2(sum(j["contractor_share"] for j in jobs)),
+        "commission_paid": round2(sum(j["platform_fee"] for j in jobs)),
+        "jobs_total": round2(sum(j["price"] for j in jobs)),
+        "available": total("available"), "held": total("held"), "requested": total("requested"), "paid_out": total("paid"),
+        "next_unlock_at": min(held, default=None),
+        "this_week": round2(sum(j["contractor_share"] for j in jobs if (j.get("completed_at") or "") >= week_ago)),
+        "jobs_done": len(jobs),
+        "share_pct": int(CONTRACTOR_SHARE * 100),
+        "transactions": [{k: j.get(k) for k in ("id", "service_label", "address", "price", "contractor_share", "platform_fee",
+                                                "payout_status", "available_at", "completed_at")} for j in jobs[:50]],
+    }
+
+
+async def send_to_bank(user: dict, jobs: list[dict]) -> bool:
+    """Transfer the contractor's share of these jobs to their connected bank account. False if not possible yet."""
+    if not jobs or not (user.get("stripe_account_id") and user.get("payouts_enabled")):
+        return False
+    ids = [j["id"] for j in jobs]
+    try:
+        stripe_ready()
+        tr = await run_in_threadpool(lambda: stripe.Transfer.create(
+            amount=sum(cents(j["contractor_share"]) for j in jobs), currency="usd",
+            destination=user["stripe_account_id"], metadata={"user_id": user["user_id"], "jobs": str(len(ids))}))
+    except (HTTPException, stripe.StripeError) as e:
+        logger.warning("transfer for %s failed: %s", user["user_id"], e)
+        return False
+    await db.jobs.update_many({"id": {"$in": ids}}, {"$set": {
+        "payout_status": "paid", "transfer_id": tr.id, "paid_out_at": now().isoformat()}})
+    return True
+
+
+@api.post("/contractor/cashout")
+async def cashout(user=Depends(current_user)):
+    require_role(user, "contractor")
+    jobs = [j for j in await earned_jobs(user["id"]) if j["payout_status"] == "available"]
+    if not jobs:
+        raise HTTPException(400, "Nothing is ready to cash out yet")
+    ids, amount = [j["id"] for j in jobs], round2(sum(j["contractor_share"] for j in jobs))
+    await db.jobs.update_many({"id": {"$in": ids}, "payout_status": {"$nin": ["requested", "paid"]}},
+                              {"$set": {"payout_status": "requested", "cashout_requested_at": now().isoformat()}})
+    sent = await send_to_bank(user, jobs)
+    await db.cashouts.insert_one({"id": str(uuid.uuid4()), "contractor_id": user["id"], "amount": amount, "job_ids": ids,
+                                  "status": "paid" if sent else "requested", "created_at": now().isoformat()})
+    return {"amount": amount, "sent": sent,
+            "message": f"${amount:.2f} is on its way to your bank." if sent else
+            f"Cashout of ${amount:.2f} requested. It will be sent as soon as your bank payouts are set up."}
+
+
+@api.post("/contractor/payout-setup")
+async def payout_setup(body: OriginIn, request: Request, user=Depends(current_user)):
+    require_role(user, "contractor")
+    check_origin(body.origin_url, request)
+    stripe_ready()
+    try:
+        acct = user.get("stripe_account_id")
+        if not acct:
+            a = await run_in_threadpool(lambda: stripe.Account.create(
+                type="express", email=user.get("email"), capabilities={"transfers": {"requested": True}},
+                metadata={"user_id": user["id"]}))
+            acct = a.id
+            await db.users.update_one({"user_id": user["id"]}, {"$set": {"stripe_account_id": acct}})
+        link = await run_in_threadpool(lambda: stripe.AccountLink.create(
+            account=acct, type="account_onboarding",
+            refresh_url=f"{body.origin_url}/payment/cancel", return_url=f"{body.origin_url}/payment/success"))
+        return {"url": link.url}
+    except stripe.StripeError as e:
+        logger.warning("payout setup failed: %s", e)
+        if "connect" in str(e).lower():
+            raise HTTPException(409, "Bank payouts aren't switched on for this app yet. Your earnings are safe and "
+                                     "your cashout requests are kept until the owner enables payouts.")
+        raise HTTPException(502, "Could not start payout setup, try again")
+
+
+@api.post("/contractor/payout-refresh")
+async def payout_refresh(user=Depends(current_user)):
+    require_role(user, "contractor")
+    acct = user.get("stripe_account_id")
+    if not acct:
+        return public_user(user)
+    stripe_ready()
+    try:
+        a = await run_in_threadpool(stripe.Account.retrieve, acct)
+        enabled = bool(a.payouts_enabled)
+        await db.users.update_one({"user_id": user["id"]}, {"$set": {"payouts_enabled": enabled}})
+        user["payouts_enabled"] = enabled
+        if enabled:  # send cashouts that were requested before the bank was connected
+            await send_to_bank(user, [j for j in await earned_jobs(user["id"]) if j["payout_status"] == "requested"])
+    except stripe.StripeError as e:
+        logger.warning("payout refresh failed: %s", e)
+    return public_user(user)
+
+
+# ---------------------------------------------------------------- owner
+@api.get("/owner/overview")
+async def owner_overview(user=Depends(current_user)):
+    require_owner(user)
+    people = await db.users.find({"vetting_status": {"$in": ["pending", "approved", "rejected"]}}, {"_id": 0}).to_list(500)
+    order = {"pending": 0, "approved": 1, "rejected": 2}
+    jobs = await db.jobs.find(LIVE, {"_id": 0, "history": 0, "estimate": 0}).sort("created_at", -1).to_list(300)
+    return {
+        "contractors": sorted(({**{k: p.get(k) for k in ("user_id", "name", "email", "vetting_status", "vetting", "is_demo")},
+                                "rating": p.get("rating", 5.0), "rating_count": p.get("rating_count", 0)}
+                               for p in people), key=lambda p: (order[p["vetting_status"]], -p["rating"])),
+        "jobs": jobs,
+        "disputes": [j for j in jobs if (j.get("dispute") or {}).get("status") == "open"],
+        "pricing": await get_pricing(),
+        "sample_jobs": await db.jobs.count_documents({"is_demo": True, **LIVE}),
+        "contractor_share": CONTRACTOR_SHARE,
+    }
+
+
+class DecisionIn(BaseModel):
+    approve: bool
+
+
+@api.post("/owner/contractors/{user_id}/decision")
+async def vet_contractor(user_id: str, body: DecisionIn, user=Depends(current_user)):
+    require_owner(user)
+    res = await db.users.update_one({"user_id": user_id, "vetting_status": {"$in": ["pending", "approved", "rejected"]}}, {
+        "$set": {"vetting_status": "approved" if body.approve else "rejected",
+                 "vetting.decided_at": now().isoformat(), "vetting.decided_by": user["id"]}})
+    if not res.matched_count:
+        raise HTTPException(404, "Application not found")
+    return {"ok": True}
+
+
+class AssignIn(BaseModel):
+    contractor_id: str
+
+
+@api.post("/owner/jobs/{job_id}/assign")
+async def owner_assign(job_id: str, body: AssignIn, user=Depends(current_user)):
+    require_owner(user)
+    contractor = await db.users.find_one({"user_id": body.contractor_id, "vetting_status": "approved"}, {"_id": 0})
+    if not contractor:
+        raise HTTPException(404, "Approved contractor not found")
+    return await assign_job(job_id, contractor)
+
+
+class DisputeDecisionIn(BaseModel):
+    uphold: bool  # True = the rating is removed from the contractor's score
+
+
+@api.post("/owner/disputes/{job_id}/decision")
+async def decide_dispute(job_id: str, body: DisputeDecisionIn, user=Depends(current_user)):
+    require_owner(user)
+    job = await transition(job_id, {"dispute.status": "open"}, {
+        "dispute.status": "upheld" if body.uphold else "rejected", "dispute.decided_at": now().isoformat(),
+        "dispute.decided_by": user["id"]})
+    await refresh_rating(job["contractor_id"])
+    return job
+
+
+class RateIn(BaseModel):
+    rate: float = Field(gt=0, le=10)
+    minimum: float = Field(ge=0, le=1000)
+
+
+class PricingIn(BaseModel):
+    services: dict[Literal["snow", "lawn", "yard"], RateIn]
+
+
+@api.put("/owner/pricing")
+async def set_pricing(body: PricingIn, user=Depends(current_user)):
+    require_owner(user)
+    await db.settings.update_one({"key": "pricing"}, {"$set": {
+        "key": "pricing", "services": {k: v.model_dump() for k, v in body.services.items()},
+        "updated_at": now().isoformat(), "updated_by": user["id"]}}, upsert=True)
+    return await get_pricing()
+
+
+@api.post("/owner/sample-data/remove")
+async def remove_samples(user=Depends(current_user)):
+    require_owner(user)
+    res = await db.jobs.update_many({"is_demo": True, **LIVE}, {"$set": {"is_deleted": True, "updated_at": now().isoformat()}})
+    return {"removed": res.modified_count}
+
+
+# ---------------------------------------------------------------- sample data (clearly labelled, removable by the owner)
+SAMPLE_PEOPLE = [
+    {"user_id": "sample_client_1", "name": "Sample Client · Dana", "email": "dana@sample.yardhero.app", "role": "customer"},
+    {"user_id": "sample_client_2", "name": "Sample Client · Marcus", "email": "marcus@sample.yardhero.app", "role": "customer"},
+    {"user_id": "sample_contractor_1", "name": "Sample Contractor · Lee", "email": "lee@sample.yardhero.app",
+     "role": "contractor", "vetting_status": "approved", "independent_contractor_ack_at": "sample",
+     "vetting": {"phone": "555-0100", "experience": "Sample profile: 3 seasons of snow and lawn work.", "id_photo": None}},
+    {"user_id": "sample_contractor_2", "name": "Sample Contractor · Priya", "email": "priya@sample.yardhero.app",
+     "role": "contractor", "vetting_status": "pending", "independent_contractor_ack_at": "sample",
+     "vetting": {"phone": "555-0101", "experience": "Sample application waiting for your review.", "id_photo": None}},
+]
+SAMPLE_JOBS = [
+    ("sample_client_1", "snow", 600, ["ice"], "2400 Hennepin Ave, Minneapolis, MN (Sample)", 44.9590, -93.2930, "Driveway + front steps"),
+    ("sample_client_1", "lawn", 4000, [], "3800 Grand Ave S, Minneapolis, MN (Sample)", 44.9330, -93.2850, "Back gate is unlocked"),
+    ("sample_client_2", "yard", 2500, ["leaves", "debris"], "1500 Como Ave SE, Minneapolis, MN (Sample)", 44.9880, -93.2290, ""),
+    ("sample_client_2", "snow", 1200, ["heavy_snow", "salt"], "900 Summit Ave, St Paul, MN (Sample)", 44.9410, -93.1390, "Pile snow on the left"),
+    ("sample_client_2", "lawn", 7500, ["overgrown"], "5200 Minnehaha Ave, Minneapolis, MN (Sample)", 44.9080, -93.2180, ""),
+]
+
+
+async def seed_samples() -> None:
+    if await db.settings.find_one({"key": "samples_seeded"}):
+        return
+    for p in SAMPLE_PEOPLE:
+        await db.users.update_one({"user_id": p["user_id"]}, {"$setOnInsert": {
+            **p, "picture": None, "is_demo": True, "created_at": now()}}, upsert=True)
+    services = (await get_pricing())["services"]
+    people = {p["user_id"]: p for p in SAMPLE_PEOPLE}
+    for cid, service, sqft, conds, address, lat, lng, notes in SAMPLE_JOBS:
+        est = estimate(services, service, sqft, conds)
+        await db.jobs.insert_one(new_job({**people[cid], "is_demo": True},
+                                         {"service": service, "sqft": sqft, "address": address, "notes": notes}, est, services, (lat, lng)))
+    await db.settings.update_one({"key": "samples_seeded"}, {"$set": {"key": "samples_seeded", "at": now().isoformat()}}, upsert=True)
+
+
+async def boot() -> None:
+    await ensure_indexes()
+    try:
+        await seed_samples()
+    except Exception as exc:
+        logger.error("seed_samples: %s", exc)
+
+
+app.include_router(api)
+app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origin_regex=".*", allow_methods=["*"], allow_headers=["*"])
+
 
 @app.on_event("startup")
 async def start_index_build():
-    app.state.index_task = asyncio.create_task(ensure_indexes())  # background: a big index build must not block boot
+    app.state.index_task = asyncio.create_task(boot())
+
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
-    app.state.index_task.cancel()  # stop a build still running before its client closes
+    app.state.index_task.cancel()
     with suppress(asyncio.CancelledError):
         await app.state.index_task
     client.close()

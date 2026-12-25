@@ -1,0 +1,207 @@
+{
+  "app_name": "YardHero",
+  "personality": "1 iOS-Native Clean",
+  "personality_one_liner": "A trustworthy, clean, and highly readable utility marketplace that makes home maintenance feel effortless and professional.",
+  "color": {
+    "surface": "#F7F7F5",
+    "onSurface": "#111812",
+    "surfaceSecondary": "#FFFFFF",
+    "onSurfaceSecondary": "#111812",
+    "surfaceTertiary": "#EAEAE7",
+    "onSurfaceTertiary": "#111812",
+    "surfaceInverse": "#232724",
+    "onSurfaceInverse": "#FFFFFF",
+    "brand": "#2F5233",
+    "brandPrimary": "#2F5233",
+    "onBrandPrimary": "#FFFFFF",
+    "brandSecondary": "#D8E0D5",
+    "onBrandSecondary": "#172A19",
+    "brandTertiary": "#F1F4F0",
+    "onBrandTertiary": "#2F5233",
+    "success": "#34A853",
+    "onSuccess": "#FFFFFF",
+    "warning": "#FABB05",
+    "onWarning": "#111812",
+    "error": "#E05D4E",
+    "onError": "#FFFFFF",
+    "info": "#4A90E2",
+    "onInfo": "#FFFFFF",
+    "border": "#E1E3DF",
+    "borderStrong": "#B4BCB5",
+    "muted": "#687169",
+    "onBrand": "#FFFFFF"
+  },
+  "typography": {
+    "displayFontFamily": "Plus Jakarta Sans",
+    "textFontFamily": "Plus Jakarta Sans",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Generous vertical breathing room. Cards never flush to screen edge; always use md or lg margin. Group related elements tightly (xs/sm) and separate sections loosely (xl/2xl).",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 6,
+    "md": 12,
+    "lg": 20,
+    "pill": 999
+  },
+  "shadow_tier": "1",
+  "navigation": "bottom_tabs",
+  "icon_set": "Phosphor",
+  "glassmorphism": {
+    "enabled": "true",
+    "do's": [
+      "Use glass on sticky headers over scrolling content",
+      "Use glass on the bottom tab bar",
+      "Use frosted glass overlay on hero feature cards"
+    ],
+    "dont's": [
+      "Never blur form fields or body text regions",
+      "Do not apply glass to generic list rows",
+      "Avoid stacking multiple glass surfaces on top of each other"
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Login",
+      "purpose": "Onboard users with Google Sign-in and present a trustworthy brand.",
+      "states": {
+        "loading": "Spinner over brandPrimary container.",
+        "empty": "N/A",
+        "error": "Bottom sheet with retry for failed auth."
+      },
+      "layout": "Full-bleed hero image with vertical gradient scrim (transparent to surfaceInverse) over the bottom 50%. App logo and title overlay at the top, Google sign-in CTA sticky at the bottom."
+    },
+    {
+      "name": "RoleSelection",
+      "purpose": "Allow users to choose between Customer and Contractor roles.",
+      "states": {
+        "loading": "N/A",
+        "empty": "N/A",
+        "error": "N/A"
+      },
+      "layout": "Two prominent vertically stacked cards (Customer, Contractor) with tinted icon containers and descriptive text. Clean white surfaceSecondary cards on a surface background. Continue sticky at the bottom."
+    },
+    {
+      "name": "CustomerHome",
+      "purpose": "Customer dashboard to post a new job and see live estimate.",
+      "states": {
+        "loading": "Skeleton of the form.",
+        "empty": "N/A",
+        "error": "Alert for failed estimation fetch."
+      },
+      "layout": "Header with 'Post a Job'. Horizontal scrolling category selector (Snow, Lawn, Yard). Dynamic form underneath: Slider for sq ft, pill-based selector for conditions (Ice, Overgrowth). Sticky bottom container (glassmorphism) showing live price estimate and 'Request Job' CTA."
+    },
+    {
+      "name": "CustomerJobs",
+      "purpose": "List of active and past jobs for the customer.",
+      "states": {
+        "loading": "Skeleton list rows.",
+        "empty": "Illustration of a pristine lawn, 'No active jobs', 'Post Job' CTA.",
+        "error": "Readable message + Retry button."
+      },
+      "layout": "Vertical list of cards. Each card uses surfaceSecondary, displays job type, date, and a prominent status chip (brandTertiary with onBrandTertiary text). Top segmented control to toggle Active / Past."
+    },
+    {
+      "name": "CustomerJobDetail",
+      "purpose": "Review completed job with before/after photos and process payment.",
+      "states": {
+        "loading": "Spinner centered.",
+        "empty": "N/A",
+        "error": "Error loading job details."
+      },
+      "layout": "Scrollable view. Top section: Status timeline (Requested -> Started -> Completed). Middle: Before & After photo toggle (large surface area with image toggle switch overlay). Bottom: Cost breakdown card showing adjusted price. Sticky 'Approve & Pay' bottom CTA."
+    },
+    {
+      "name": "ContractorBrowse",
+      "purpose": "Contractor marketplace to find and accept open jobs.",
+      "states": {
+        "loading": "Skeleton map/list view.",
+        "empty": "Illustration of tools, 'No jobs nearby yet'.",
+        "error": "Failed to fetch jobs."
+      },
+      "layout": "List of available job cards. Cards feature location, estimated payout (70% cut pre-calculated), sq ft, and conditions. 'Accept Job' CTA prominent on each card."
+    },
+    {
+      "name": "ContractorActiveJob",
+      "purpose": "Workflow screen for contractors to upload proofs and update status.",
+      "states": {
+        "loading": "Uploading photo spinner.",
+        "empty": "N/A",
+        "error": "Upload failed retry sheet."
+      },
+      "layout": "Step-by-step vertical layout. Step 1: Upload Before Photo (Card with camera icon). Step 2: Start Work. Step 3: Upload After Photo. Step 4: Adjust Price (input field if extra work was needed). Sticky 'Complete Job' CTA."
+    },
+    {
+      "name": "ContractorEarnings",
+      "purpose": "Track daily/weekly earnings, payouts, and job history.",
+      "states": {
+        "loading": "Skeleton stats.",
+        "empty": "Zero earnings state with 'Find Jobs' CTA.",
+        "error": "Failed to load financial data."
+      },
+      "layout": "Top section: Large bold typography showing Net Earnings for the selected period (segmented control for Day/Week). Middle section: Pending vs Paid out stats. Bottom: Recent transactions list. 'Cash Out' CTA in a surfaceSecondary card."
+    }
+  ],
+  "images": {
+    "login_hero": {
+      "url": "https://images.pexels.com/photos/11653193/pexels-photo-11653193.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "dark": "https://images.pexels.com/photos/11653193/pexels-photo-11653193.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "alt": "A close-up view of lush, vibrant green grass offering an ideal natural outdoor backdrop."
+    },
+    "category_snow": {
+      "url": "https://images.unsplash.com/photo-1674049406206-83d38bd15c8a?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2ODh8MHwxfHNlYXJjaHwzfHxzbm93JTIwc2hvdmVsaW5nJTIwZHJpdmV3YXl8ZW58MHx8fHwxNzk4MTY4MzQ0fDA&ixlib=rb-4.1.0&q=85",
+      "alt": "a man shoveling snow with a snow blower"
+    },
+    "category_lawn": {
+      "url": "https://images.unsplash.com/photo-1779636489740-6077a4198be6?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDk1ODB8MHwxfHNlYXJjaHwxfHxsYXduJTIwbW93aW5nJTIweWFyZHxlbnwwfHx8fDE3OTgxNjgzNDR8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "Two men mowing and trimming a residential lawn"
+    },
+    "before_photo_example": {
+      "url": "https://images.unsplash.com/photo-1764065420186-274893754043?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTJ8MHwxfHNlYXJjaHwzfHxvdmVyZ3Jvd24lMjBsYXduJTIwYmVmb3JlfGVufDB8fHx8MTc5ODE2ODM0NHww&ixlib=rb-4.1.0&q=85",
+      "alt": "Green grass with shadows and fallen leaves (Overgrown)"
+    },
+    "after_photo_example": {
+      "url": "https://images.unsplash.com/photo-1708724327011-d1233673e730?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2ODh8MHwxfHNlYXJjaHwyfHxmcmVzaGx5JTIwY3V0JTIwbGF3biUyMGFmdGVyfGVufDB8fHx8MTc5ODE2ODM0OXww&ixlib=rb-4.1.0&q=85",
+      "alt": "A freshly mown lawn in a sunny park"
+    },
+    "app_logo": {
+      "url": "https://images.unsplash.com/photo-1737064295192-a582567fa948?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NDQ2Mzl8MHwxfHNlYXJjaHwzfHxsYXduJTIwY2FyZSUyMGxvZ28lMjB0cmFuc3BhcmVudCUyMHBuZ3xlbnwwfHx8fDE3OTgxNjgzNDl8MA&ixlib=rb-4.1.0&q=85",
+      "alt": "A bunch of green grass on a white background (Logo Concept)"
+    }
+  },
+  "instructions_to_main_agent": [
+    "Always wrap interactive elements in Pressable with a hitSlop of at least 44x44pt.",
+    "Implement the gradient scrim (transparent to surfaceInverse) over the bottom 30-40% of image cards before overlaying text.",
+    "For the CustomerJobDetail screen, implement a Before/After comparison component using an interactive switch overlay or side-by-side square cards rather than small unreadable list rows. This is a primary interaction point.",
+    "Keep the primary CTAs (Request Job, Approve & Pay, Complete Job) sticky at the bottom of scrolling screens using a fixed glass container or solid surfaceSecondary with a top shadow.",
+    "For Contractor Earnings, ensure the primary balance typography is at least 2xl or larger for immediate glanceability.",
+    "Enforce 2-stop vertical gradients when using them on hero sections, no rainbow or multi-hue blends.",
+    "Always provide Loading, Empty, and Error states for lists and detail fetches using flex:1 centering."
+  ]
+}

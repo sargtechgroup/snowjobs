@@ -1,0 +1,40 @@
+# YardHero – PRD
+
+## Problem statement
+Android + iOS app for snow shoveling, lawn cutting and yard maintenance gig work. Clients post jobs,
+vetted independent contractors complete them with before/after photos, clients are billed in-app,
+contractors keep a percentage. Estimates from sq ft, ice and other conditions.
+
+## User choices
+- Sign-in: Emergent-managed Google; login screen has "Continue as Client" / "Continue as Contractor";
+  one account can do both and switch in Profile
+- Payment: client saves a card (Stripe, test mode first); card is charged when a contractor accepts
+- Split: 70% contractor / 30% app commission, shown to both sides
+- Cashout: first cashout unlocks 7 days after first finished job, then each job unlocks after 24h
+- Estimate: auto from size + conditions; contractor can adjust (client approves; difference charged/refunded)
+- Prices: market-based default rates, editable by the owner
+- Vetting: contractor applies (phone, experience, photo ID); owner approves
+- Owner: first real person to sign in
+- Sample data: labelled sample people/jobs, removable by owner
+- Ratings: everyone starts at 5.0; client rates finished job; contractor can dispute; office decides
+- Office dashboard: review all jobs, allocate open jobs to contractors (best rated first)
+
+## Architecture
+- Expo Router frontend (`/app/frontend`), FastAPI (`/app/backend/server.py`), MongoDB
+- Photos/ID: Emergent object storage (`backend/storage.py`), served via `/api/files/{path}`
+- Stripe: Checkout (setup mode) to save card, off-session PaymentIntent on accept, Refund on cancel,
+  Transfer to connected account on cashout (needs Stripe Connect)
+- Map: Leaflet + OpenStreetMap in WebView/iframe, addresses geocoded with Nominatim
+
+## Implemented (Dec 2026)
+All of the above. Screens: login, role, Post, Find (map + list, vetting form), Jobs, Earnings (commission,
+cashout), Profile (switch role, card, rating), Job detail (photos, price change, rating, dispute),
+Office dashboard (`/owner`: jobs+allocate, contractors, disputes, rates, sample data).
+
+## Known blocker
+- Real bank payouts need Stripe Connect enabled on the Stripe account. Until then cashouts are
+  recorded as "requested".
+
+## Backlog
+- P1: Enable Stripe Connect and verify payouts end to end
+- P2: Distance filter / contractor location, job chat, email receipts, client ratings by contractors

@@ -1,0 +1,44 @@
+{
+  "summary": "First full test pass for YardHero. 20/22 backend tests pass (auth, roles, pricing, estimate math incl. snow 1200+ice -> 180/126/54, jobs CRUD, visibility, open-only-for-contractor, cancel, full lifecycle photos+transitions, adjust-price and price-decision approve/decline, file access via Bearer & ?auth, 401 without auth, earnings, double-accept 409, missing-before 400, missing-after 400). Frontend smoke on mobile viewport (390x844): customer tabs=Post/Jobs/Profile, contractor tabs=Find/Jobs/Earnings/Profile, Post screen shows live $120 estimate (snow 1000 sqft), Find lists open jobs with 'your payout' (70%), Earnings totals render. CRITICAL: Stripe Checkout initiation AND payout-setup are broken end-to-end because /api/jobs/{id}/pay and /api/contractor/payout-setup compare urlparse(origin_url).hostname to request.url.hostname, but the pod receives host 'snowcrew-1--046bg5ws.cluster-1.preview.emergentcf.cloud' while the frontend sends the public preview host 'snowcrew-1--046bg5ws.preview.emergentagent.com'. UI reproduces this: tapping 'Set up payouts' shows toast 'Invalid origin_url' (not the expected friendly 409). No deprecated Expo packages detected in files reviewed.",
+  "backend_issues": {
+    "critical": [
+      {"endpoint": "POST /api/jobs/{id}/pay", "issue": "Origin hostname check rejects every real frontend request. request.url.hostname inside the pod resolves to the cluster ingress host (snowcrew-1--046bg5ws.cluster-1.preview.emergentcf.cloud) while the browser sends EXPO_PUBLIC_BACKEND_URL (snowcrew-1--046bg5ws.preview.emergentagent.com), so the check urlparse(body.origin_url).hostname != request.url.hostname always fires => 400 Invalid origin_url. Payments cannot start. Reference: /app/backend/server.py:453-454.", "priority": "CRITICAL"},
+      {"endpoint": "POST /api/contractor/payout-setup", "issue": "Same hostname mismatch as /jobs/{id}/pay: the endpoint never reaches Stripe. Instead of the expected 409 friendly Connect-not-enabled message it returns 400 'Invalid origin_url', and the Earnings UI shows that string as a toast. Reference: /app/backend/server.py:594-595.", "priority": "CRITICAL"}
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "Earnings 'Set up payouts'", "issue": "Toast surfaces raw backend message 'Invalid origin_url' (root cause is backend bug above). User sees a confusing technical string instead of the expected friendly 'Bank payouts aren't switched on' copy.", "testID": "n/a", "priority": "HIGH"}
+    ],
+    "integration_issues": [
+      {"flow": "Customer pay flow", "issue": "Pay button will fail with 'Invalid origin_url' before Stripe Checkout opens (same root cause). Could not verify checkout_url / Stripe test card flow end-to-end because initiation never succeeds from the real frontend origin.", "affected_testIDs": []}
+    ],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_yardhero.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Fix origin_url host validation in /app/backend/server.py (lines 453 and 594). Options: (a) compare urlparse(origin_url).hostname against an allowlist built from EXPO_PUBLIC_BACKEND_URL (os.environ['EXPO_PUBLIC_BACKEND_URL'] or a new CORS_ORIGIN env), or (b) drop the host check for origin_url since the URL is only used to build Stripe success/cancel URLs that return to the public host. Simply allow any https origin whose host matches the configured public backend host.",
+    "After fix: re-run pytest tests/test_yardhero.py::TestLifecycle::test_full_flow and TestContractor::test_payout_setup_409_friendly, then verify in-UI Pay button opens checkout.stripe.com and 'Set up payouts' shows the friendly 409 toast.",
+    "Consider completing a Stripe test checkout with card 4242 4242 4242 4242 once pay is unblocked and confirm /payments/status/{session_id} flips to 'paid' and job.payout_status becomes 'pending'."
+  ],
+  "critical_code_review_comments": [
+    "server.py:453,594 — Using request.url.hostname behind a Kubernetes ingress is unreliable; the inbound Host header is the internal cluster host, not the public URL. Validate against a known public host from env instead.",
+    "server.py:453 — pay_job compares hostnames but accepts any path for origin_url; downstream it appends '/payment/success' to origin_url, so if the frontend (as the task says) sends '<backend base>/api', the resulting success URL becomes '.../api/payment/success'. That route exists so it works, but it's a fragile coupling—worth documenting or normalizing.",
+    "server.py:289 — GET /jobs/mine uses user.role to pick the field; a user whose role is still null returns contractor_id matches (likely empty). Minor, not blocking.",
+    "server.py:400 — transition() returns the job but doesn't require the previous status for photo uploads (empty expect={}); OK because status is re-checked before the update, but a race between start and photo is possible."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_yardhero.py (new)"
+  ],
+  "success_rate": {"backend": "90.9% (20/22)", "frontend": "smoke-only; tabs, estimate, job list, earnings UI render correctly on 390x844"},
+  "seed_data_creation": "Did not run seed scripts. Tests created TEST_-prefixed jobs for the two seeded users; those are the only artifacts left behind.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Pytest file is /app/backend/tests/test_yardhero.py. It uses the two seeded Bearer tokens from /app/memory/test_credentials.md. After the origin_url bug is fixed, the two failing tests should pass. If the main agent switches to an env-driven allowlist (e.g., os.environ['EXPO_PUBLIC_BACKEND_URL']), nothing in the test file needs to change. To extend to a real Stripe checkout, drive /payments/status/{session_id} after completing the hosted test page with 4242 4242 4242 4242.",
+  "rca_of_issue": "Root cause: both /jobs/{id}/pay and /contractor/payout-setup reject the frontend's origin_url because they compare urlparse(body.origin_url).hostname to request.url.hostname. Inside the pod, Starlette builds request.url from the ASGI scope using the incoming Host header, which the Emergent cluster ingress sets to '<slug>.cluster-1.preview.emergentcf.cloud'. The frontend, however, is built with EXPO_PUBLIC_BACKEND_URL='https://<slug>.preview.emergentagent.com' and sends that as origin_url, so the hostnames never match. Repro: curl -X POST https://snowcrew-1--046bg5ws.preview.emergentagent.com/api/contractor/payout-setup -H 'Authorization: Bearer test_session_contractor' -H 'Content-Type: application/json' -d '{\"origin_url\":\"https://snowcrew-1--046bg5ws.preview.emergentagent.com/api\"}' -> HTTP 400 {\"detail\":\"Invalid origin_url\"}. Mitigation: replace the hostname-equality check with validation against an allowlist derived from EXPO_PUBLIC_BACKEND_URL (parsed once at startup), or simply drop the check and sanitize origin_url (require https and a fixed host) before building Stripe success/cancel URLs."
+}

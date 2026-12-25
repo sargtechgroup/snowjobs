@@ -101,3 +101,40 @@
 #====================================================================================================
 # Testing Data - Main Agent and testing sub agent both should log testing data below this section
 #====================================================================================================
+user_problem_statement: "YardHero - snow/lawn/yard gig app. Customers post jobs with sqft+conditions estimate, independent contractors accept, take before/after photos, customer pays by card (Stripe test), 70/30 split, contractor can adjust price (customer approves), payouts to bank (Stripe Connect - not enabled yet)."
+
+backend:
+  - task: "Auth session, role, estimate, jobs lifecycle, photos, price adjust, payment, earnings"
+    implemented: true
+    working: "NA"
+    file: "backend/server.py"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "First full implementation. Estimate endpoint verified manually."
+
+frontend:
+  - task: "Login, role, tabs (post/find/jobs/earnings/profile), job detail with photos/pay"
+    implemented: true
+    working: "NA"
+    file: "frontend/app"
+    stuck_count: 0
+    priority: "high"
+    needs_retesting: true
+    status_history:
+      - working: "NA"
+        agent: "main"
+        comment: "Login and Post screens render in web preview."
+
+test_plan:
+  current_focus: ["full job lifecycle backend + frontend"]
+  test_all: true
+
+agent_communication:
+  - agent: "main"
+    message: "Use seeded sessions in /app/memory/test_credentials.md. Stripe Connect is NOT enabled: payout-setup is expected to return 409."
+  - agent: "main"
+    message: "Iteration 2: major changes. Login as Client/Contractor with role switching; card on file (Stripe setup) charged on accept; refunds on cancel; price change charges/refunds diff; contractor vetting + owner approval; owner-editable rates (new defaults snow .08/min45, lawn .012/min40, yard .04/min60); cashout rules (7d first, then 24h); map on Find; sample data; ratings + disputes; office dashboard with allocation. Old /jobs/{id}/pay and /payments/status endpoints were removed. tests/test_yardhero.py is outdated and must be rewritten."

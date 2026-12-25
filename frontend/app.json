@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "frontend",
+    "name": "YardHero",
     "slug": "frontend",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -9,14 +9,19 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.emergent.snowcrew.kws9mt"
+      "bundleIdentifier": "com.emergent.snowcrew.kws9mt",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Take before and after photos of each job",
+        "NSPhotoLibraryUsageDescription": "Attach before and after photos to jobs"
+      }
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000000"
       },
-      "package": "com.emergent.snowcrew.kws9mt"
+      "package": "com.emergent.snowcrew.kws9mt",
+      "permissions": ["android.permission.CAMERA", "android.permission.READ_MEDIA_IMAGES"]
     },
     "web": {
       "bundler": "metro",
@@ -38,7 +43,16 @@
       "expo-image",
       "expo-secure-store",
       "expo-web-browser",
-      "expo-status-bar"
+      "expo-status-bar",
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Take before and after photos of each job",
+          "photosPermission": "Attach before and after photos to jobs",
+          "microphonePermission": false
+        }
+      ],
+      "@react-native-vector-icons/ionicons"
     ],
     "experiments": {
       "typedRoutes": true

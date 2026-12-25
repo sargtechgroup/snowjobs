@@ -1,0 +1,228 @@
+import Ionicons from "@react-native-vector-icons/ionicons";
+import { useRouter } from "expo-router";
+import React, { useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api, Job, money } from "@/src/api";
+import { useAuth } from "@/src/auth";
+import { setupCard } from "@/src/card";
+import { Header } from "@/src/components/Header";
+import { Button, useToast } from "@/src/components/ui";
+import { font, radius, space } from "@/src/fonts";
+import { usesNativeTabs } from "@/src/navigation";
+import { makeStyles, useTheme } from "@/src/theme";
+
+type Service = "snow" | "lawn" | "yard";
+type Estimate = { lines: { label: string; amount: number }[]; total: number; contractor_share: number; platform_fee: number };
+
+const SERVICES: { key: Service; label: string; icon: string }[] = [
+  { key: "snow", label: "Snow", icon: "snow" },
+  { key: "lawn", label: "Lawn", icon: "leaf" },
+  { key: "yard", label: "Yard", icon: "flower" },
+];
+const CONDITIONS: { key: string; label: string; services: Service[] }[] = [
+  { key: "ice", label: "Ice", services: ["snow"] },
+  { key: "heavy_snow", label: "Heavy snow 6\"+", services: ["snow"] },
+  { key: "salt", label: "Salt / de-icer", services: ["snow"] },
+  { key: "overgrown", label: "Overgrown", services: ["lawn", "yard"] },
+  { key: "leaves", label: "Leaf cleanup", services: ["lawn", "yard"] },
+  { key: "debris", label: "Debris haul-away", services: ["yard"] },
+  { key: "slope", label: "Steep slope", services: ["snow", "lawn", "yard"] },
+];
+const PRESETS = [500, 1000, 2500, 5000];
+
+export default function PostScreen() {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const toast = useToast();
+  const { user, setUser } = useAuth();
+  const [service, setService] = useState<Service>("snow");
+  const [sqft, setSqft] = useState("1000");
+  const [conds, setConds] = useState<string[]>([]);
+  const [address, setAddress] = useState("");
+  const [when, setWhen] = useState("");
+  const [notes, setNotes] = useState("");
+  const [est, setEst] = useState<Estimate | null>(null);
+  const [estLoading, setEstLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const sq = parseInt(sqft, 10) || 0;
+  const valid = useMemo(() => conds.filter((c) => CONDITIONS.find((x) => x.key === c)?.services.includes(service)), [conds, service]);
+
+  useEffect(() => {
+    if (sq < 50) return setEst(null);
+    setEstLoading(true);
+    const t = setTimeout(async () => {
+      try {
+        setEst(await api<Estimate>("/estimate", { body: { service, sqft: sq, conditions: valid } }));
+      } catch {
+        setEst(null);
+      } finally {
+        setEstLoading(false);
+      }
+    }, 300);
+    return () => clearTimeout(t);
+  }, [service, sq, valid]);
+
+  const toggle = (k: string) => setConds((c) => (c.includes(k) ? c.filter((x) => x !== k) : [...c, k]));
+
+  const submit = async () => {
+    if (address.trim().length < 3) return toast("Add the job address", "error");
+    if (sq < 50) return toast("Area must be at least 50 sq ft", "error");
+    setSaving(true);
+    try {
+      const job = await api<Job>("/jobs", { body: { service, sqft: sq, conditions: valid, address, notes, scheduled_for: when } });
+      toast("Job posted! Contractors can see it now.", "success");
+      setAddress(""); setNotes(""); setWhen(""); setConds([]);
+      router.push(`/job/${job.id}`);
+    } catch (e: any) {
+      toast(e.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const addCard = async () => {
+    if (!user) return;
+    setSaving(true);
+    try {
+      const u = await setupCard(user);
+      setUser(u);
+      if (u.has_card) toast("Card saved", "success");
+    } catch (e: any) {
+      toast(e.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const bottomChrome = usesNativeTabs ? insets.bottom : 0;
+
+  return (
+    <View style={styles.root} testID="post-screen">
+      <Header title="Post a job" subtitle="Instant estimate, before & after proof" />
+      <KeyboardAwareScrollView bottomOffset={130} contentContainerStyle={{ padding: space.lg, gap: space.xl, paddingBottom: space.xl }}>
+        <View style={styles.section}>
+          <Text style={styles.label}>Service</Text>
+          <View style={styles.serviceRow}>
+            {SERVICES.map((s) => {
+              const sel = s.key === service;
+              return (
+                <Pressable key={s.key} testID={`service-option-${s.key}`} onPress={() => setService(s.key)} style={[styles.service, sel && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]}>
+                  <Ionicons name={s.icon as any} size={26} color={sel ? colors.onBrandPrimary : colors.brandPrimary} />
+                  <Text style={[styles.serviceText, { color: sel ? colors.onBrandPrimary : colors.onSurface }]}>{s.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.label}>Area size (sq ft)</Text>
+          <View style={styles.inputRow}>
+            <Ionicons name="resize-outline" size={20} color={colors.muted} />
+            <TextInput testID="sqft-input" value={sqft} onChangeText={(t) => setSqft(t.replace(/[^0-9]/g, "").slice(0, 6))} keyboardType="number-pad" style={styles.input} placeholder="1000" placeholderTextColor={colors.muted} />
+            <Text style={styles.unit}>sq ft</Text>
+          </View>
+          <View style={styles.presetRow}>
+            {PRESETS.map((p) => (
+              <Pressable key={p} testID={`sqft-preset-${p}`} onPress={() => setSqft(String(p))} style={[styles.preset, sq === p && { borderColor: colors.brandPrimary, backgroundColor: colors.brandTertiary }]}>
+                <Text style={styles.presetText}>{p.toLocaleString()}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={styles.hint}>Tip: a 2-car driveway is about 600 sq ft, an average front lawn ~2,500.</Text>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.label}>Conditions</Text>
+          <View style={styles.condWrap}>
+            {CONDITIONS.filter((c) => c.services.includes(service)).map((c) => {
+              const sel = conds.includes(c.key);
+              return (
+                <Pressable key={c.key} testID={`condition-${c.key}`} onPress={() => toggle(c.key)} style={[styles.cond, sel && { backgroundColor: colors.brandSecondary, borderColor: colors.brandPrimary }]}>
+                  <Ionicons name={sel ? "checkmark-circle" : "add-circle-outline"} size={16} color={colors.brandPrimary} />
+                  <Text style={styles.condText}>{c.label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.label}>Address</Text>
+          <TextInput testID="address-input" value={address} onChangeText={setAddress} placeholder="123 Maple St, Springfield" placeholderTextColor={colors.muted} style={styles.field} />
+          <Text style={styles.label}>When (optional)</Text>
+          <TextInput testID="when-input" value={when} onChangeText={setWhen} placeholder="e.g. Tomorrow before 8am" placeholderTextColor={colors.muted} style={styles.field} />
+          <Text style={styles.label}>Notes (optional)</Text>
+          <TextInput testID="notes-input" value={notes} onChangeText={setNotes} placeholder="Gate code, where to pile snow, pets…" placeholderTextColor={colors.muted} style={[styles.field, { height: 96, textAlignVertical: "top", paddingTop: space.md }]} multiline />
+        </View>
+
+        {est ? (
+          <View style={styles.breakdown} testID="estimate-breakdown">
+            {est.lines.map((l) => (
+              <View key={l.label} style={styles.lineRow}>
+                <Text style={styles.lineLabel}>{l.label}</Text>
+                <Text style={styles.lineAmt}>{money(l.amount)}</Text>
+              </View>
+            ))}
+            <View style={styles.divider} />
+            <View style={styles.lineRow}>
+              <Text style={styles.lineLabel}>Contractor receives (70%)</Text>
+              <Text style={styles.lineAmt} testID="estimate-contractor-share">{money(est.contractor_share)}</Text>
+            </View>
+            <View style={styles.lineRow}>
+              <Text style={styles.lineLabel}>App commission (30%)</Text>
+              <Text style={styles.lineAmt} testID="estimate-commission">{money(est.platform_fee)}</Text>
+            </View>
+            <Text style={styles.hint}>Your card is charged only when a contractor accepts the job. Cancel before work starts for a full refund.</Text>
+          </View>
+        ) : null}
+      </KeyboardAwareScrollView>
+
+      <View style={[styles.footer, { paddingBottom: bottomChrome + space.md }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.estLabel}>Estimate</Text>
+          {estLoading && !est ? <ActivityIndicator color={colors.brandPrimary} /> : <Text style={styles.estValue} testID="estimate-total">{est ? money(est.total) : "—"}</Text>}
+        </View>
+        {user?.has_card ? (
+          <Button testID="post-job-submit-button" title="Request job" onPress={submit} loading={saving} disabled={!est} style={{ paddingHorizontal: space.xl }} />
+        ) : (
+          <Button testID="post-add-card-button" title="Add card to post" icon="card" onPress={addCard} loading={saving} />
+        )}
+      </View>
+    </View>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  root: { flex: 1, backgroundColor: c.surface },
+  section: { gap: space.sm },
+  label: { fontFamily: font.bold, fontSize: 14, color: c.onSurface },
+  serviceRow: { flexDirection: "row", gap: space.sm },
+  service: { flex: 1, height: 88, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceSecondary, alignItems: "center", justifyContent: "center", gap: 6 },
+  serviceText: { fontFamily: font.bold, fontSize: 14 },
+  inputRow: { flexDirection: "row", alignItems: "center", gap: space.sm, backgroundColor: c.surfaceSecondary, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, paddingHorizontal: space.lg, height: 56 },
+  input: { flex: 1, fontFamily: font.bold, fontSize: 20, color: c.onSurface, height: "100%" },
+  unit: { fontFamily: font.medium, color: c.muted },
+  presetRow: { flexDirection: "row", gap: space.sm },
+  preset: { flex: 1, height: 36, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, alignItems: "center", justifyContent: "center", backgroundColor: c.surfaceSecondary },
+  presetText: { fontFamily: font.semibold, fontSize: 13, color: c.onSurface },
+  hint: { fontFamily: font.regular, fontSize: 12, color: c.muted, lineHeight: 17 },
+  condWrap: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  cond: { flexDirection: "row", alignItems: "center", gap: 6, height: 36, paddingHorizontal: space.md, borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceSecondary },
+  condText: { fontFamily: font.semibold, fontSize: 13, color: c.onSurface },
+  field: { backgroundColor: c.surfaceSecondary, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, paddingHorizontal: space.lg, height: 52, fontFamily: font.regular, fontSize: 15, color: c.onSurface },
+  breakdown: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, padding: space.lg, gap: space.sm, borderWidth: 1, borderColor: c.border },
+  lineRow: { flexDirection: "row", justifyContent: "space-between", gap: space.md },
+  lineLabel: { fontFamily: font.medium, fontSize: 14, color: c.onSurface, flex: 1 },
+  lineAmt: { fontFamily: font.semibold, fontSize: 14, color: c.onSurface },
+  divider: { height: 1, backgroundColor: c.divider },
+  footer: { flexDirection: "row", alignItems: "center", gap: space.lg, paddingHorizontal: space.lg, paddingTop: space.md, backgroundColor: c.surfaceSecondary, borderTopWidth: 1, borderTopColor: c.border },
+  estLabel: { fontFamily: font.medium, fontSize: 12, color: c.muted },
+  estValue: { fontFamily: font.extrabold, fontSize: 26, color: c.onSurface },
+}));

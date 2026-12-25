@@ -1,0 +1,25 @@
+import React, { useEffect } from "react";
+import { View } from "react-native";
+
+import { mapHtml, Pin } from "@/src/components/mapHtml";
+import { radius } from "@/src/fonts";
+import { useTheme } from "@/src/theme";
+
+export function JobsMap({ pins, onSelect, height = 240 }: { pins: Pin[]; onSelect: (id: string) => void; height?: number }) {
+  const { colors } = useTheme();
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      try {
+        const id = JSON.parse(e.data).job;
+        if (id) onSelect(id);
+      } catch {}
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [onSelect]);
+  return (
+    <View testID="jobs-map" style={{ height, borderRadius: radius.lg, overflow: "hidden", borderWidth: 1, borderColor: colors.border }}>
+      {React.createElement("iframe", { srcDoc: mapHtml(pins), title: "Jobs map", style: { border: 0, width: "100%", height: "100%" } })}
+    </View>
+  );
+}

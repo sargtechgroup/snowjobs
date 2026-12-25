@@ -1,0 +1,292 @@
+import Ionicons from "@react-native-vector-icons/ionicons";
+import type { ImagePickerAsset } from "expo-image-picker";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import React, { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { api, authHeaders, BACKEND, handle, Job, money } from "@/src/api";
+import { useAuth } from "@/src/auth";
+import { BeforeAfter } from "@/src/components/BeforeAfter";
+import { PhotoSheet } from "@/src/components/PhotoSheet";
+import { Button, Centered, ServiceIcon, Stars, StatusChip, useToast } from "@/src/components/ui";
+import { font, radius, space } from "@/src/fonts";
+import { makeStyles, useTheme } from "@/src/theme";
+import { uploadForm } from "@/src/utils/upload";
+
+const DISPUTE: Record<string, string> = {
+  open: "Dispute sent — the office is reviewing it.",
+  upheld: "Dispute accepted — this rating no longer counts toward your score.",
+  rejected: "Dispute reviewed — the rating stays.",
+};
+
+export default function JobDetail() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const toast = useToast();
+  const { user } = useAuth();
+  const [job, setJob] = useState<Job | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<"before" | "after" | null>(null);
+  const [newPrice, setNewPrice] = useState("");
+  const [priceNote, setPriceNote] = useState("");
+  const [stars, setStars] = useState(5);
+  const [comment, setComment] = useState("");
+  const [reason, setReason] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      setJob(await api<Job>(`/jobs/${id}`));
+      setError(null);
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }, [id]);
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (key: string, fn: () => Promise<Job>, ok?: string) => {
+    setBusy(key);
+    try {
+      setJob(await fn());
+      if (ok) toast(ok, "success");
+    } catch (e: any) {
+      toast(e.message, "error");
+      load();
+    } finally {
+      setBusy(null);
+    }
+  };
+  const post = (path: string, body?: any) => () => api<Job>(`/jobs/${id}/${path}`, { method: "POST", body });
+
+  const upload = (kind: "before" | "after", asset: ImagePickerAsset) =>
+    run(`photo-${kind}`, async () => {
+      const res = await uploadForm(`${BACKEND}/api/jobs/${id}/photo`, {
+        fields: { kind },
+        files: { file: { uri: asset.uri, name: asset.fileName || `${kind}.jpg`, mimeType: asset.mimeType || "image/jpeg" } },
+        headers: authHeaders(),
+      });
+      return handle<Job>(res);
+    }, `${kind === "before" ? "Before" : "After"} photo saved`);
+
+  const proposePrice = () => {
+    const p = parseFloat(newPrice);
+    if (!p || p <= 0) return toast("Enter a valid price", "error");
+    run("adjust", post("adjust-price", { price: p, note: priceNote }), "Sent to the client for approval").then(() => {
+      setNewPrice("");
+      setPriceNote("");
+    });
+  };
+
+  const back = (
+    <Pressable testID="job-back-button" onPress={() => (router.canGoBack() ? router.back() : router.replace("/jobs"))} style={styles.back} hitSlop={8}>
+      <Ionicons name="chevron-back" size={24} color={colors.onSurface} />
+    </Pressable>
+  );
+
+  if (!job) {
+    return (
+      <View style={[styles.root, { paddingTop: insets.top }]} testID="job-screen">
+        <View style={styles.topBar}>{back}</View>
+        <Centered testID={error ? "job-error" : undefined}>
+          {error ? (
+            <>
+              <Text style={styles.body}>{error}</Text>
+              <Button testID="job-retry-button" title="Retry" onPress={load} />
+            </>
+          ) : (
+            <ActivityIndicator color={colors.brandPrimary} />
+          )}
+        </Centered>
+      </View>
+    );
+  }
+
+  const isCustomer = job.customer_id === user?.user_id;
+  const isAssigned = job.contractor_id === user?.user_id;
+  const canAccept = user?.role === "contractor" && job.status === "open" && !isCustomer;
+  const canAdjust = isAssigned && ["accepted", "in_progress"].includes(job.status);
+  const done = ["completed", "paid"].includes(job.status);
+  const charged = !["open", "cancelled"].includes(job.status);
+
+  return (
+    <View style={[styles.root, { paddingTop: insets.top }]} testID="job-screen">
+      <View style={styles.topBar}>
+        {back}
+        <Text style={styles.topTitle} numberOfLines={1}>Job details</Text>
+        <View style={{ width: 44 }} />
+      </View>
+      <KeyboardAwareScrollView
+        bottomOffset={24}
+        contentContainerStyle={{ padding: space.lg, gap: space.lg, paddingBottom: insets.bottom + space.xl }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} tintColor={colors.brandPrimary} />}
+      >
+        <View style={styles.card}>
+          <View style={styles.row}>
+            <ServiceIcon service={job.service} size={52} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.title}>{job.service_label}</Text>
+              <Text style={styles.body}>{job.address}</Text>
+            </View>
+          </View>
+          <View style={styles.row}>
+            <StatusChip status={job.status} testID="job-status" />
+            {job.is_demo ? <Text style={styles.sample} testID="job-sample-badge">SAMPLE</Text> : null}
+          </View>
+          <Info icon="resize-outline" text={`${job.sqft.toLocaleString()} sq ft`} />
+          {job.scheduled_for ? <Info icon="time-outline" text={job.scheduled_for} /> : null}
+          {job.notes ? <Info icon="document-text-outline" text={job.notes} /> : null}
+          <Info icon="person-outline" text={isCustomer ? (job.contractor_name ? `Contractor: ${job.contractor_name} · ★ ${(job.contractor_rating ?? 5).toFixed(1)}` : "Waiting for a vetted contractor") : `Client: ${job.customer_name}`} />
+          {job.refund_status ? <Info icon="return-down-back-outline" text={job.refund_status === "refunded" ? "Payment refunded to the client's card." : "Refund needs attention — the office has been notified."} /> : null}
+        </View>
+
+        <BeforeAfter job={job} />
+
+        <View style={styles.card} testID="job-price-card">
+          {job.estimate.lines.map((l) => (
+            <View key={l.label} style={styles.line}>
+              <Text style={[styles.body, { flex: 1 }]}>{l.label}</Text>
+              <Text style={styles.lineAmt}>{money(l.amount)}</Text>
+            </View>
+          ))}
+          <View style={styles.divider} />
+          <View style={styles.line}>
+            <Text style={styles.title}>{job.price !== job.estimate.total ? "Agreed price" : "Total"}</Text>
+            <Text style={styles.total} testID="job-price">{money(job.price)}</Text>
+          </View>
+          <View style={styles.line}>
+            <Text style={styles.body}>{isCustomer ? "Contractor receives (70%)" : "Your payout (70%)"}</Text>
+            <Text style={[styles.lineAmt, { color: colors.brandPrimary }]} testID="job-payout">{money(job.contractor_share)}</Text>
+          </View>
+          <View style={styles.line}>
+            <Text style={styles.body}>App commission (30%)</Text>
+            <Text style={styles.lineAmt} testID="job-commission">{money(job.platform_fee)}</Text>
+          </View>
+          <Text style={styles.body} testID="job-payment-note">
+            {charged
+              ? isCustomer ? "Your card was charged when the contractor accepted." : "The client has already paid for this job."
+              : isCustomer ? "Your card is charged when a contractor accepts." : "The client's card is charged the moment you accept."}
+          </Text>
+        </View>
+
+        {job.proposed_price !== null ? (
+          <View style={[styles.card, { borderColor: colors.warning }]} testID="price-change-card">
+            <Text style={styles.title}>Price change: {money(job.proposed_price)}</Text>
+            {job.price_note ? <Text style={styles.body}>“{job.price_note}”</Text> : null}
+            {isCustomer ? (
+              <>
+                <Text style={styles.body}>
+                  {job.proposed_price > job.price
+                    ? `Approving charges your card ${money(job.proposed_price - job.price)} more.`
+                    : `Approving refunds ${money(job.price - job.proposed_price)} to your card.`}
+                </Text>
+                <View style={{ flexDirection: "row", gap: space.sm }}>
+                  <Button testID="price-decline-button" title="Decline" variant="ghost" style={{ flex: 1 }} loading={busy === "decline"} onPress={() => run("decline", post("price-decision", { approve: false }))} />
+                  <Button testID="price-approve-button" title="Approve" style={{ flex: 1 }} loading={busy === "approve"} onPress={() => run("approve", post("price-decision", { approve: true }), "New price approved")} />
+                </View>
+              </>
+            ) : (
+              <Text style={styles.body}>Waiting for the client to approve.</Text>
+            )}
+          </View>
+        ) : null}
+
+        {canAccept ? (
+          <Button testID="job-accept-button" title="Accept gig" icon="checkmark" loading={busy === "accept"} onPress={() => run("accept", post("accept"), "Gig accepted — the client has paid")} />
+        ) : null}
+
+        {isAssigned && job.status === "accepted" ? (
+          <>
+            <Button testID="before-photo-button" title={job.before_photo ? "Retake before photo" : "Take before photo"} icon="camera" variant={job.before_photo ? "ghost" : "primary"} loading={busy === "photo-before"} onPress={() => setSheet("before")} />
+            <Button testID="start-job-button" title="Start job" icon="play" disabled={!job.before_photo} loading={busy === "start"} onPress={() => run("start", post("start"), "Job started")} />
+          </>
+        ) : null}
+
+        {isAssigned && job.status === "in_progress" ? (
+          <>
+            <Button testID="after-photo-button" title={job.after_photo ? "Retake after photo" : "Take after photo"} icon="camera" variant={job.after_photo ? "ghost" : "primary"} loading={busy === "photo-after"} onPress={() => setSheet("after")} />
+            <Button testID="complete-job-button" title="Mark complete" icon="checkmark-done" disabled={!job.after_photo} loading={busy === "complete"} onPress={() => run("complete", post("complete"), "Done! Your payout is on hold until it unlocks.")} />
+          </>
+        ) : null}
+
+        {canAdjust && job.proposed_price === null ? (
+          <View style={styles.card} testID="adjust-price-card">
+            <Text style={styles.title}>Adjust the price</Text>
+            <Text style={styles.body}>Site different from the estimate? Suggest a new price — the client approves it and the difference is charged or refunded.</Text>
+            <TextInput testID="adjust-price-input" value={newPrice} onChangeText={(t) => setNewPrice(t.replace(/[^0-9.]/g, ""))} keyboardType="decimal-pad" placeholder={job.price.toFixed(2)} placeholderTextColor={colors.muted} style={styles.field} />
+            <TextInput testID="adjust-note-input" value={priceNote} onChangeText={setPriceNote} placeholder="Reason (e.g. thick ice under snow)" placeholderTextColor={colors.muted} style={styles.field} maxLength={300} />
+            <Button testID="adjust-price-submit" title="Send new price" variant="secondary" loading={busy === "adjust"} onPress={proposePrice} />
+          </View>
+        ) : null}
+
+        {done && job.rating ? (
+          <View style={styles.card} testID="job-rating-card">
+            <Text style={styles.title}>{isCustomer ? "Your rating" : "Client rating"}</Text>
+            <Stars value={job.rating.stars} size={24} testID="job-rating-stars" />
+            {job.rating.comment ? <Text style={styles.body}>“{job.rating.comment}”</Text> : null}
+            {job.dispute ? (
+              isAssigned ? <Text style={styles.body} testID="dispute-status">{DISPUTE[job.dispute.status]}</Text> : null
+            ) : isAssigned ? (
+              <>
+                <Text style={styles.body}>Think this rating is unfair? Tell the office why and they&apos;ll review it.</Text>
+                <TextInput testID="dispute-reason-input" value={reason} onChangeText={setReason} multiline placeholder="What happened?" placeholderTextColor={colors.muted} style={[styles.field, styles.multi]} maxLength={1000} />
+                <Button testID="dispute-submit-button" title="Dispute this rating" variant="ghost" loading={busy === "dispute"} disabled={reason.trim().length < 10} onPress={() => run("dispute", post("dispute", { reason }), "Dispute sent to the office")} />
+              </>
+            ) : null}
+          </View>
+        ) : null}
+
+        {done && !job.rating && isCustomer ? (
+          <View style={styles.card} testID="rate-job-card">
+            <Text style={styles.title}>Rate the work</Text>
+            <Text style={styles.body}>Compare the before and after photos, then rate {job.contractor_name ?? "your contractor"}.</Text>
+            <Stars value={stars} onChange={setStars} size={34} testID="rate-star" />
+            <TextInput testID="rate-comment-input" value={comment} onChangeText={setComment} multiline placeholder="Anything to add? (optional)" placeholderTextColor={colors.muted} style={[styles.field, styles.multi]} maxLength={500} />
+            <Button testID="rate-submit-button" title="Submit rating" loading={busy === "rate"} onPress={() => run("rate", post("rate", { stars, comment }), "Thanks for rating!")} />
+          </View>
+        ) : null}
+
+        {isCustomer && ["open", "accepted"].includes(job.status) ? (
+          <Button testID="cancel-job-button" title={job.status === "accepted" ? "Cancel job & refund" : "Cancel job"} variant="ghost" loading={busy === "cancel"} onPress={() => run("cancel", post("cancel"), "Job cancelled")} />
+        ) : null}
+      </KeyboardAwareScrollView>
+
+      <PhotoSheet visible={sheet !== null} kind={sheet ?? "before"} onClose={() => setSheet(null)} onPicked={(a) => upload(sheet ?? "before", a)} />
+    </View>
+  );
+}
+
+function Info({ icon, text }: { icon: string; text: string }) {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  return (
+    <View style={styles.info}>
+      <Ionicons name={icon as any} size={16} color={colors.muted} />
+      <Text style={[styles.body, { flex: 1 }]}>{text}</Text>
+    </View>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  root: { flex: 1, backgroundColor: c.surface },
+  topBar: { flexDirection: "row", alignItems: "center", paddingHorizontal: space.sm, height: 52, borderBottomWidth: 1, borderBottomColor: c.border },
+  back: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  topTitle: { flex: 1, textAlign: "center", fontFamily: font.bold, fontSize: 17, color: c.onSurface },
+  card: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, padding: space.lg, gap: space.md, borderWidth: 1, borderColor: c.border },
+  row: { flexDirection: "row", alignItems: "center", gap: space.md },
+  title: { fontFamily: font.bold, fontSize: 17, color: c.onSurface },
+  body: { fontFamily: font.regular, fontSize: 14, lineHeight: 20, color: c.muted },
+  sample: { fontFamily: font.bold, fontSize: 11, letterSpacing: 1, color: c.onBrandSecondary, backgroundColor: c.brandSecondary, paddingHorizontal: space.sm, paddingVertical: 4, borderRadius: radius.sm, overflow: "hidden" },
+  info: { flexDirection: "row", alignItems: "flex-start", gap: space.sm },
+  line: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
+  lineAmt: { fontFamily: font.semibold, fontSize: 14, color: c.onSurface },
+  divider: { height: 1, backgroundColor: c.divider },
+  total: { fontFamily: font.extrabold, fontSize: 24, color: c.onSurface },
+  field: { backgroundColor: c.surface, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, paddingHorizontal: space.lg, height: 52, fontFamily: font.regular, fontSize: 15, color: c.onSurface },
+  multi: { height: 88, paddingTop: space.md, textAlignVertical: "top" },
+}));

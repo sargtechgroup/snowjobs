@@ -1,0 +1,33 @@
+{
+  "summary": "Rewrote /app/backend/tests/test_yardhero.py for the Dec 2026 YardHero flow. 28/28 backend tests pass against the public preview URL (auth + role-switch, new pricing defaults snow 0.08/min45, lawn 0.012/min40, yard 0.04/min60; snow 1000sqft+ice=100 split 70/30; owner /owner/pricing update + restore defaults, 403 for non-owner; jobs CRUD, geocoded address, open-jobs vetting gate (approved-only, excludes own, 403 for customer); accept auto-charges demo client Stripe test Visa, double-accept 409; cancel open->cancelled, cancel accepted -> refund_status refunded; full lifecycle before->start->after->complete with payout_status=held; adjust-price + price-decision approve (charges $50 diff, 2 payment_intents) & decline (keeps $100); file access control via Bearer, ?auth, and 401 without; rating once (409 second), dispute by contractor, owner upholds; earnings exposes total_earned/commission_paid/available/held/requested/paid_out/next_unlock_at/transactions/share_pct=70; cashout 400 nothing-ready, after Mongo backdating completed_at by 8 days cashout returns sent=false + 'requested' message and earnings.requested increases (Stripe Connect not enabled, expected); payout-setup returns 409 friendly message; vetting: created extra demo contractor+session in Mongo, got 403 on /jobs/open, POST /contractor/apply -> pending, appears in /owner/overview, non-owner 403, owner approves -> /jobs/open now works; owner assign happy-path on an open job). Frontend smoke (390x844): login shows Continue as Client / Contractor buttons; customer /post shows Snow/Lawn/Yard pickers, 1000 sqft -> $80 estimate, Request job button, Address, When fields; customer Profile shows VISA 4242 card + Switch to Contractor; contractor Find has jobs-map testID (Leaflet) + sample jobs with 'your payout' (70%) + Accept gig; contractor Earnings shows 'Ready to cash out', commission card, cashout rule text, and a disabled Cash out when nothing available (later $0.00); owner Profile shows 'Office dashboard' button, /owner page has Jobs/Contractors/Disputes/Rates tabs. No deprecated expo packages or React Native red screens detected.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_yardhero.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "No code changes required for the tested scope; behaviour matches the spec. Optional: expose a dedicated testID on the Post, Find, Jobs, Earnings and Profile tab buttons (currently matched via role=tab name='Post'...) to make Playwright scripts more robust."
+  ],
+  "critical_code_review_comments": [
+    "server.py:291 check_origin now validates against request host + Origin + X-Forwarded-Host + Host headers - previously found cluster-host bug is fixed and both /payments/card-setup and /contractor/payout-setup accept the public preview origin (payout-setup returns the expected 409 friendly Connect-not-enabled message).",
+    "server.py:757-767 earned_jobs recomputes payout_status each read; once a cashout is paid out (Stripe Connect enabled) the status becomes 'paid' and the recompute branch skips it because of the 'if j.get(payout_status) not in (requested, paid)' guard - good.",
+    "server.py:1013 is 1013 lines - above the 700 line guideline; consider splitting into auth.py / jobs.py / payments.py / owner.py routers for maintainability (non-blocking).",
+    "Admin-only endpoints consistently use require_owner and return 403 for non-owner; good coverage.",
+    "/api/files/{path:path} uses the record's job_id for access control and falls back to owner_id for vetting ID photos - verified a non-authenticated request returns 401 and no leak paths were found in the code review."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_yardhero.py (rewritten for new flow; 28 tests)"
+  ],
+  "success_rate": {"backend": "100% (28/28)", "frontend": "smoke 100% for the scoped flows (login, customer Post/Profile, contractor Find/Earnings with map and sample jobs, owner Profile button and /owner tabs)"},
+  "seed_data_creation": "Tests create/clean up TEST_-prefixed jobs and one TEST_ demo contractor+session (both deleted in finally). Did NOT call /owner/sample-data/remove. Did NOT drop collections. Did backdate completed_at for the contractor's completed jobs in MongoDB to unlock cashout; this only affects timestamps on test-created jobs (and any pre-existing TEST_ lifecycle jobs from prior runs still belonging to the test contractor).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Use /app/backend/tests/test_yardhero.py as the regression suite. Seeded sessions in /app/memory/test_credentials.md (test_session_customer / _contractor / _owner). After the cashout unlock test, the test contractor's completed_at timestamps are backdated 8 days - re-running the suite is idempotent because the test re-creates/finishes a new job and backdates again. Stripe Connect is NOT enabled: payout-setup -> 409, cashout -> sent=false, requested message are expected and asserted. No bugs found.",
+  "rca_of_issue": "n/a (no regressions)"
+}

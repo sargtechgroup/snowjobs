@@ -3,7 +3,7 @@ import type { ImagePickerAsset } from "expo-image-picker";
 import * as Location from "expo-location";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
-import { ActivityIndicator, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -134,6 +134,26 @@ export default function JobDetail() {
     if (!txt) return toast("Enter a comment first", "error");
     await run(`issue-${issueId}`, post(`issues/${issueId}/reply`, { text: txt, ...(status ? { status } : {}) }), status === "resolved" ? "Issue marked resolved" : "Comment added");
     setIssueReply((prev) => ({ ...prev, [issueId]: "" }));
+  };
+
+  const openDirections = async (provider: "apple" | "google") => {
+    if (!job) return;
+    const targetLat = job.client_location?.lat ?? job.lat;
+    const targetLng = job.client_location?.lng ?? job.lng;
+    const dest = targetLat != null && targetLng != null ? `${targetLat},${targetLng}` : encodeURIComponent(job.address);
+    const url =
+      provider === "apple"
+        ? `https://maps.apple.com/?daddr=${dest}&dirflg=d`
+        : `https://www.google.com/maps/dir/?api=1&destination=${dest}&travelmode=driving`;
+    try {
+      if (Platform.OS === "web") {
+        window.open(url, "_blank", "noopener,noreferrer");
+      } else {
+        await Linking.openURL(url);
+      }
+    } catch {
+      toast("Could not open maps app", "error");
+    }
   };
 
   const shareLiveLocation = async () => {
@@ -280,6 +300,29 @@ export default function JobDetail() {
             <Info icon="alert-circle-outline" text={`Cancellation fee applied: ${money(job.cancellation_fee)}`} />
           ) : null}
           {job.refund_status ? <Info icon="return-down-back-outline" text={job.refund_status === "refunded" ? "Payment refunded to the client's card." : job.refund_status === "partial_refund" ? "Partial refund issued after cancellation fee." : job.refund_status === "released" ? "Authorization hold released." : "Refund needs attention — the office has been notified."} /> : null}
+          {!isCustomer && job.status !== "cancelled" ? (
+            <View style={{ gap: space.xs, marginTop: space.xs, paddingTop: space.sm, borderTopWidth: 1, borderTopColor: colors.border }} testID="gps-directions-bar">
+              <Text style={{ fontFamily: font.bold, fontSize: 13, color: colors.onSurface }}>GPS Driving Directions</Text>
+              <View style={{ flexDirection: "row", gap: space.sm }}>
+                <Button
+                  testID="directions-apple-button"
+                  title="Apple Maps"
+                  icon="map-outline"
+                  variant="secondary"
+                  style={{ flex: 1, minHeight: 42 }}
+                  onPress={() => openDirections("apple")}
+                />
+                <Button
+                  testID="directions-google-button"
+                  title="Google Maps"
+                  icon="navigate-outline"
+                  variant="secondary"
+                  style={{ flex: 1, minHeight: 42 }}
+                  onPress={() => openDirections("google")}
+                />
+              </View>
+            </View>
+          ) : null}
         </View>
 
         <BeforeAfter job={job} />
@@ -430,8 +473,34 @@ export default function JobDetail() {
                 title="Accept gig"
                 icon="checkmark"
                 loading={busy === "accept"}
-                onPress={() => run("accept", post("accept", { scheduled_arrival: scheduleInput.trim() || null }), "Gig accepted — schedule confirmed")}
+                onPress={() => run("accept", post("accept", { scheduled_arrival: scheduleInput.trim() || null }), "Gig accepted — tap Apple Maps or Google Maps for directions")}
               />
+              <View style={{ flexDirection: "row", gap: space.sm }}>
+                <Button
+                  testID="accept-apple-maps-button"
+                  title="Accept & Apple Maps"
+                  icon="map-outline"
+                  variant="secondary"
+                  style={{ flex: 1, minHeight: 44 }}
+                  loading={busy === "accept"}
+                  onPress={async () => {
+                    await run("accept", post("accept", { scheduled_arrival: scheduleInput.trim() || null }), "Gig accepted — opening Apple Maps");
+                    openDirections("apple");
+                  }}
+                />
+                <Button
+                  testID="accept-google-maps-button"
+                  title="Accept & Google Maps"
+                  icon="navigate-outline"
+                  variant="secondary"
+                  style={{ flex: 1, minHeight: 44 }}
+                  loading={busy === "accept"}
+                  onPress={async () => {
+                    await run("accept", post("accept", { scheduled_arrival: scheduleInput.trim() || null }), "Gig accepted — opening Google Maps");
+                    openDirections("google");
+                  }}
+                />
+              </View>
             </View>
           )
         ) : null}

@@ -12,3 +12,4 @@ pymongo
 pydantic
 asyncpg
 python-tds
+pyOpenSSL

@@ -838,7 +838,7 @@ async def get_pricing() -> dict:
             "surge": surge_now(await db.settings.find_one({"key": "surge"}, {"_id": 0}))}
 
 
-def estimate(pricing: dict, service: str, sqft: int, conditions: list[str]) -> dict:
+def estimate(pricing: dict, service: str, sqft: int, conditions: list[str], zone_surge: Optional[float] = None) -> dict:
     services, conds, surge = pricing["services"], pricing["conditions"], pricing.get("surge")
     if service not in services:
         raise HTTPException(400, "Unknown service")
@@ -851,12 +851,33 @@ def estimate(pricing: dict, service: str, sqft: int, conditions: list[str]) -> d
         amt = base * conds[c]["pct"]
         extra += amt
         lines.append({"label": conds[c]["label"], "amount": round2(amt)})
-    if surge and service == "snow":  # storm surge applies to snow jobs posted while it is on
-        amt = (base + extra) * (surge["multiplier"] - 1)
+    eff_mult = 1.0
+    if surge and service == "snow":
+        eff_mult = max(eff_mult, float(surge.get("multiplier") or 1.0))
+    if zone_surge and zone_surge > 1.0:
+        eff_mult = max(eff_mult, float(zone_surge))
+    if eff_mult > 1.0:
+        amt = (base + extra) * (eff_mult - 1)
         extra += amt
-        lines.append({"label": f"Storm surge (×{surge['multiplier']:g})", "amount": round2(amt)})
+        lines.append({"label": f"Storm surge (×{eff_mult:g})", "amount": round2(amt)})
     return {"service": service, "sqft": sqft, "conditions": valid, "lines": lines, **split(base + extra),
-            "surge": surge["multiplier"] if surge and service == "snow" else None}
+            "surge": eff_mult if eff_mult > 1.0 else None}
+
+
+async def _zone_surge_for_pos(lat: Optional[float], lng: Optional[float]) -> Optional[dict]:
+    """Return the highest active geographic surge zone covering (lat, lng), if any."""
+    if lat is None or lng is None:
+        return None
+    now_iso = now().isoformat()
+    zones = await db.surge_zones.find({}, {"_id": 0}).to_list(200)
+    best = None
+    for z in zones:
+        if (z.get("expires_at") or "") <= now_iso:
+            continue
+        if _haversine_km(float(lat), float(lng), float(z["lat"]), float(z["lng"])) <= float(z.get("radius_km") or 8.0):
+            if not best or float(z.get("multiplier") or 1) > float(best.get("multiplier") or 1):
+                best = z
+    return best
 
 
 @api.get("/pricing")
@@ -1252,8 +1273,18 @@ async def create_job(body: JobIn, user=Depends(current_user)):
     await card_for(user)  # a card must be on file: it is charged when a contractor accepts
     pricing = await get_pricing()
     services = pricing["services"]
-    est = await with_loyalty(estimate(pricing, body.service, body.sqft, body.conditions), user["id"])
-    job = new_job(user, body.model_dump(), est, services, await geocode(body.address))
+    pos = await geocode(body.address)
+    zone = await _zone_surge_for_pos(pos[0], pos[1]) if pos else None
+    est = await with_loyalty(
+        estimate(pricing, body.service, body.sqft, body.conditions, zone_surge=(zone["multiplier"] if zone else None)),
+        user["id"],
+    )
+    job = new_job(user, body.model_dump(), est, services, pos)
+    if zone:
+        job["surge_zone_name"] = zone.get("name")
+        job["surge_multiplier"] = zone.get("multiplier")
+    elif est.get("surge"):
+        job["surge_multiplier"] = est.get("surge")
     # Place a card authorization hold when submitting the job (captured when a contractor accepts).
     hold_id = await hold_card(job, cents(job["price"]))
     job.update({
@@ -1315,6 +1346,26 @@ async def open_jobs(service: Optional[str] = None, user=Depends(current_user)):
     if service:
         q["service"] = service
     items = await db.jobs.find(q, JOB_FIELDS).sort("created_at", -1).to_list(200)
+    # Apply active geographic surge zones to open jobs on the contractor map (scaling both 70% contractor payout & 30% platform fee).
+    now_iso = now().isoformat()
+    zones = [z for z in await db.surge_zones.find({}, {"_id": 0}).to_list(200) if (z.get("expires_at") or "") > now_iso]
+    for j in items:
+        existing_mult = float(j.get("surge_multiplier") or (j.get("estimate") or {}).get("surge") or 1.0)
+        if zones and j.get("lat") is not None and j.get("lng") is not None:
+            best_z = None
+            for z in zones:
+                if _haversine_km(float(j["lat"]), float(j["lng"]), float(z["lat"]), float(z["lng"])) <= float(z.get("radius_km") or 8.0):
+                    if not best_z or float(z.get("multiplier") or 1) > float(best_z.get("multiplier") or 1):
+                        best_z = z
+            if best_z and float(best_z["multiplier"]) > existing_mult:
+                factor = float(best_z["multiplier"]) / existing_mult
+                surged_total = round2(float(j.get("price") or 0) * factor)
+                sp = split(surged_total)
+                j["price"] = sp["total"]
+                j["contractor_share"] = sp["contractor_share"]
+                j["platform_fee"] = sp["platform_fee"]
+                j["surge_multiplier"] = float(best_z["multiplier"])
+                j["surge_zone_name"] = best_z.get("name")
     # Best lots (highest contractor payout) are surfaced first for top-rated (4.75+) or Premium contractors.
     rating = float(user.get("rating") if user.get("rating") is not None else 5.0)
     if user.get("is_premium") or rating >= 4.75:
@@ -1831,6 +1882,20 @@ async def assign_job(job_id: str, contractor: dict, scheduled_arrival: Optional[
         "contractor_id": contractor["user_id"], "contractor_name": contractor.get("name"),
         "contractor_rating": contractor.get("rating", 5.0),
     }
+    # If job falls inside a stronger active surge circle on accept, apply surge to total and split 70% contractor / 30% platform.
+    zone = await _zone_surge_for_pos(job.get("lat"), job.get("lng"))
+    existing_mult = float(job.get("surge_multiplier") or (job.get("estimate") or {}).get("surge") or 1.0)
+    if zone and float(zone["multiplier"]) > existing_mult:
+        factor = float(zone["multiplier"]) / existing_mult
+        surged_total = round2(float(job.get("price") or 0) * factor)
+        sp = split(surged_total)
+        claim_changes.update({
+            "price": sp["total"],
+            "contractor_share": sp["contractor_share"],
+            "platform_fee": sp["platform_fee"],
+            "surge_multiplier": float(zone["multiplier"]),
+            "surge_zone_name": zone.get("name"),
+        })
     if scheduled_arrival and scheduled_arrival.strip():
         claim_changes["scheduled_arrival"] = scheduled_arrival.strip()
         claim_changes["scheduled_arrival_set_at"] = now().isoformat()

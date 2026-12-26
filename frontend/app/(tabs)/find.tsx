@@ -152,7 +152,12 @@ export default function FindScreen() {
 
   const pins = visible
     .filter((j) => j.lat != null && j.lng != null)
-    .map((j) => ({ id: j.id, lat: j.lat as number, lng: j.lng as number, label: `${j.service_label} · ${money(j.contractor_share)} payout` }));
+    .map((j: any) => ({
+      id: j.id,
+      lat: j.lat as number,
+      lng: j.lng as number,
+      label: `${j.service_label} · ${money(j.contractor_share)} payout${j.surge_multiplier > 1 ? ` ⚡ ×${Number(j.surge_multiplier).toFixed(2)}` : ""}`,
+    }));
   const mapPins = pins.length
     ? pins
     : coords

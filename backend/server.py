@@ -215,6 +215,8 @@ def public_user(u: dict) -> dict:
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "is_owner": bool(u.get("is_owner")),
         "is_insured": bool((u.get("vetting") or {}).get("coi_photo")),
+        "equipment": list(u.get("equipment") or []),
+        "owns_truck": "truck" in (u.get("equipment") or []),
         "rating": u.get("rating", 5.0), "rating_count": u.get("rating_count", 0),
         "client_rating": u.get("client_rating", 5.0), "posting_paused": bool(u.get("posting_paused")),
         "contractor_ack": bool(u.get("independent_contractor_ack_at")),
@@ -696,6 +698,19 @@ async def set_role(body: RoleIn, user=Depends(current_user)):
     return public_user(user)
 
 
+class EquipmentIn(BaseModel):
+    equipment: List[str] = []
+
+
+@api.put("/contractor/equipment")
+async def update_equipment(body: EquipmentIn, user=Depends(current_user)):
+    require_role(user, "contractor")
+    cleaned = sorted({e.strip() for e in body.equipment if e.strip() in EQUIPMENT_KEYS})
+    await db.users.update_one({"user_id": user["id"]}, {"$set": {"equipment": cleaned}})
+    user["equipment"] = cleaned
+    return public_user(user)
+
+
 def require_role(user: dict, role: str):
     if user.get("role") != role:
         raise HTTPException(403, f"Only {role}s can do this")
@@ -719,7 +734,12 @@ DEFAULT_SERVICES = {
     "snow": {"label": "Snow Shoveling", "rate": 0.08, "minimum": 45},
     "lawn": {"label": "Lawn Mowing", "rate": 0.012, "minimum": 40},
     "yard": {"label": "Yard Maintenance", "rate": 0.04, "minimum": 60},
+    "junk": {"label": "Junk Removal", "rate": 0.12, "minimum": 85},
 }
+EQUIPMENT_KEYS = (
+    "truck", "trailer", "snow_blower", "snow_shovel", "plow",
+    "lawn_mower", "trimmer", "leaf_blower", "chainsaw", "dolly",
+)
 CONDITIONS = {
     "ice": {"label": "Ice", "pct": 0.25, "services": ["snow"]},
     "heavy_snow": {"label": "Heavy snow (6\"+)", "pct": 0.30, "services": ["snow"]},
@@ -728,6 +748,9 @@ CONDITIONS = {
     "leaves": {"label": "Leaf cleanup", "pct": 0.20, "services": ["lawn", "yard"]},
     "slope": {"label": "Steep slope", "pct": 0.15, "services": ["snow", "lawn", "yard"]},
     "debris": {"label": "Debris haul-away", "pct": 0.20, "services": ["yard"]},
+    "heavy_items": {"label": "Heavy items (appliances / furniture)", "pct": 0.25, "services": ["junk"]},
+    "stairs": {"label": "Stairs / basement carry", "pct": 0.20, "services": ["junk"]},
+    "dump_fee": {"label": "Dump / disposal fee", "pct": 0.30, "services": ["junk"]},
 }
 
 
@@ -1476,6 +1499,9 @@ async def assign_job(job_id: str, contractor: dict) -> dict:
 @api.post("/jobs/{job_id}/accept")
 async def accept_job(job_id: str, user=Depends(current_user)):
     require_contractor(user)
+    job = await get_job(job_id)
+    if job.get("service") == "junk" and "truck" not in (user.get("equipment") or []):
+        raise HTTPException(403, "Junk Removal jobs require owning a truck. Add a truck under your Profile equipment first.")
     reserved = await db.jobs.find_one({"id": job_id, **not_reserved_for_others(user["id"])}, {"_id": 0, "id": 1})
     if not reserved:
         raise HTTPException(409, "This job is reserved for another contractor right now")
@@ -2043,6 +2069,7 @@ async def contractor_apply(
     confirm_insurance: bool = Form(False),
     confirm_privacy_nosub: bool = Form(False),
     insurance_expiry: str = Form("", max_length=40),
+    equipment: str = Form("", max_length=500),
     file: UploadFile = File(...),
     coi_file: Optional[UploadFile] = File(None),
     user=Depends(current_user),
@@ -2056,9 +2083,11 @@ async def contractor_apply(
     coi_path = None
     if coi_file and coi_file.filename:
         coi_path = await store_image(coi_file, f"vetting/{user['id']}/coi", user["id"], {"kind": "coi"})
+    equip_list = [e.strip() for e in equipment.split(",") if e.strip() in EQUIPMENT_KEYS]
     accepted_at = now().isoformat()
     changes = {
         "vetting_status": "pending",
+        "equipment": sorted(set(equip_list)),
         "vetting": {
             "phone": phone.strip(),
             "experience": experience.strip(),
@@ -2079,6 +2108,19 @@ async def contractor_apply(
     }
     await db.users.update_one({"user_id": user["id"]}, {"$set": changes})
     user.update(changes)
+    return public_user(user)
+
+
+class EquipmentIn(BaseModel):
+    equipment: List[str] = []
+
+
+@api.put("/contractor/equipment")
+async def update_equipment(body: EquipmentIn, user=Depends(current_user)):
+    require_role(user, "contractor")
+    cleaned = sorted({e.strip() for e in body.equipment if e.strip() in EQUIPMENT_KEYS})
+    await db.users.update_one({"user_id": user["id"]}, {"$set": {"equipment": cleaned}})
+    user["equipment"] = cleaned
     return public_user(user)
 
 
@@ -2323,7 +2365,7 @@ class RateIn(BaseModel):
 
 
 class PricingIn(BaseModel):
-    services: dict[Literal["snow", "lawn", "yard"], RateIn]
+    services: dict[Literal["snow", "lawn", "yard", "junk"], RateIn]
     conditions: dict[str, float] = {}  # condition key -> surcharge as a fraction (0.25 = +25%)
 
 

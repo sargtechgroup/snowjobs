@@ -23,7 +23,7 @@ type Contractor = {
   rating: number;
   rating_count: number;
 };
-type Svc = "snow" | "lawn" | "yard";
+type Svc = "snow" | "lawn" | "yard" | "junk";
 type Client = { user_id: string; name: string; email: string; client_rating: number; client_rating_count: number; posting_paused: boolean; comments: { stars: number; comment: string; contractor_name: string }[] };
 type Overview = {
   clients: Client[];

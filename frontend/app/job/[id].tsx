@@ -316,7 +316,17 @@ export default function JobDetail() {
         ) : null}
 
         {canAccept ? (
-          <Button testID="job-accept-button" title="Accept gig" icon="checkmark" loading={busy === "accept"} onPress={() => run("accept", post("accept"), "Gig accepted — the client has paid")} />
+          job.service === "junk" && !user?.owns_truck ? (
+            <View style={[styles.card, { borderColor: colors.warning }]} testID="truck-required-card">
+              <Text style={styles.title}>Truck required for Junk Removal</Text>
+              <Text style={styles.body}>
+                Only contractors who own a pickup truck or cargo van can accept Junk Removal jobs. Update your equipment in your Profile if you have a truck.
+              </Text>
+              <Button title="Update my equipment" icon="car-outline" variant="secondary" onPress={() => router.push("/profile")} />
+            </View>
+          ) : (
+            <Button testID="job-accept-button" title="Accept gig" icon="checkmark" loading={busy === "accept"} onPress={() => run("accept", post("accept"), "Gig accepted — the client has paid")} />
+          )
         ) : null}
 
         {isAssigned && job.status === "accepted" ? (

@@ -14,13 +14,14 @@ import { font, radius, space } from "@/src/fonts";
 import { usesNativeTabs } from "@/src/navigation";
 import { makeStyles, useTheme } from "@/src/theme";
 
-type Service = "snow" | "lawn" | "yard";
+type Service = "snow" | "lawn" | "yard" | "junk";
 type Estimate = { lines: { label: string; amount: number }[]; total: number; contractor_share: number; platform_fee: number; surge: number | null; loyalty?: { ready: boolean; jobs_to_go: number; pct: number }; discount_kind?: "loyalty" | "referral" | "welcome" };
 
 const SERVICES: { key: Service; label: string; icon: string }[] = [
   { key: "snow", label: "Snow", icon: "snow" },
   { key: "lawn", label: "Lawn", icon: "leaf" },
   { key: "yard", label: "Yard", icon: "flower" },
+  { key: "junk", label: "Junk", icon: "trash" },
 ];
 const CONDITIONS: { key: string; label: string; services: Service[] }[] = [
   { key: "ice", label: "Ice", services: ["snow"] },
@@ -30,6 +31,9 @@ const CONDITIONS: { key: string; label: string; services: Service[] }[] = [
   { key: "leaves", label: "Leaf cleanup", services: ["lawn", "yard"] },
   { key: "debris", label: "Debris haul-away", services: ["yard"] },
   { key: "slope", label: "Steep slope", services: ["snow", "lawn", "yard"] },
+  { key: "heavy_items", label: "Heavy items", services: ["junk"] },
+  { key: "stairs", label: "Stairs / basement", services: ["junk"] },
+  { key: "dump_fee", label: "Dump / disposal fee", services: ["junk"] },
 ];
 const PRESETS = [500, 1000, 2500, 5000];
 
@@ -141,7 +145,11 @@ export default function PostScreen() {
               </Pressable>
             ))}
           </View>
-          <Text style={styles.hint}>Tip: a 2-car driveway is about 600 sq ft, an average front lawn ~2,500.</Text>
+          <Text style={styles.hint}>
+            {service === "junk"
+              ? "Tip: a small pile is ~100 sq ft, a 1-car garage cleanout is ~250–400 sq ft. Only truck-equipped contractors can accept Junk Removal."
+              : "Tip: a 2-car driveway is about 600 sq ft, an average front lawn ~2,500."}
+          </Text>
         </View>
 
         <View style={styles.section}>

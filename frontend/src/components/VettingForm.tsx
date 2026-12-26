@@ -5,7 +5,7 @@ import React, { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 
-import { authHeaders, BACKEND, handle, User } from "@/src/api";
+import { authHeaders, BACKEND, EQUIPMENT_OPTIONS, handle, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { PhotoSheet } from "@/src/components/PhotoSheet";
 import { Button, EmptyState, useToast } from "@/src/components/ui";
@@ -22,6 +22,7 @@ export function VettingForm() {
   const { user, setUser, refresh } = useAuth();
   const [phone, setPhone] = useState("");
   const [experience, setExperience] = useState("");
+  const [equipment, setEquipment] = useState<string[]>(user?.equipment ?? []);
   const [insuranceExpiry, setInsuranceExpiry] = useState("");
   const [idPhoto, setIdPhoto] = useState<ImagePickerAsset | null>(null);
   const [coiPhoto, setCoiPhoto] = useState<ImagePickerAsset | null>(null);
@@ -44,6 +45,9 @@ export function VettingForm() {
     );
   }
 
+  const toggleEquip = (key: string) =>
+    setEquipment((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]));
+
   const allLegalChecked = confirmAgeWork && confirmIndependent && confirmInsurance && confirmPrivacyNosub;
 
   const submit = async () => {
@@ -63,6 +67,7 @@ export function VettingForm() {
         fields: {
           phone,
           experience,
+          equipment: equipment.join(","),
           insurance_expiry: insuranceExpiry.trim(),
           confirm_age_work: "true",
           confirm_independent: "true",
@@ -120,8 +125,27 @@ export function VettingForm() {
       <Text style={styles.label}>Phone number</Text>
       <TextInput testID="vetting-phone-input" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="(555) 123-4567" placeholderTextColor={colors.muted} style={styles.field} />
 
-      <Text style={styles.label}>Experience &amp; equipment</Text>
+      <Text style={styles.label}>Experience &amp; equipment notes</Text>
       <TextInput testID="vetting-experience-input" value={experience} onChangeText={setExperience} multiline placeholder="e.g. 2 winters of snow removal, own a snow blower and mower" placeholderTextColor={colors.muted} style={[styles.field, { height: 96, paddingTop: space.md, textAlignVertical: "top" }]} />
+
+      <Text style={styles.label}>Equipment you own</Text>
+      <Text style={styles.body}>Select everything you own. A Pickup Truck / Van is required to accept Junk Removal jobs.</Text>
+      <View style={styles.equipGrid}>
+        {EQUIPMENT_OPTIONS.map((item) => {
+          const on = equipment.includes(item.key);
+          return (
+            <Pressable
+              key={item.key}
+              testID={`vetting-equip-${item.key}`}
+              onPress={() => toggleEquip(item.key)}
+              style={[styles.equipChip, on && styles.equipChipOn]}
+            >
+              <Ionicons name={item.icon as any} size={16} color={on ? colors.onBrandPrimary : colors.brandPrimary} />
+              <Text style={[styles.equipText, on && styles.equipTextOn]}>{item.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
 
       <Text style={styles.label}>Government Photo ID (required)</Text>
       <Pressable testID="vetting-id-button" onPress={() => setSheet("id")} style={styles.idRow}>
@@ -194,4 +218,9 @@ const useStyles = makeStyles((c) => ({
   checkRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   checkText: { flex: 1, fontFamily: font.regular, fontSize: 13, lineHeight: 19, color: c.onSurface },
   linkText: { fontFamily: font.semibold, fontSize: 13, color: c.brandPrimary },
+  equipGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  equipChip: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 99, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceSecondary },
+  equipChipOn: { backgroundColor: c.brandPrimary, borderColor: c.brandPrimary },
+  equipText: { fontFamily: font.semibold, fontSize: 13, color: c.onSurface },
+  equipTextOn: { color: c.onBrandPrimary },
 }));

@@ -20,7 +20,7 @@ import { useTheme } from "@/src/theme";
 
 const EARLY_MS = 30 * 60 * 1000;
 
-type F = "" | "snow" | "lawn" | "yard";
+type F = "" | "snow" | "lawn" | "yard" | "junk";
 
 export default function FindScreen() {
   const { colors } = useTheme();
@@ -97,7 +97,7 @@ export default function FindScreen() {
           testPrefix="find-filter"
           value={filter}
           onChange={setFilter}
-          items={[{ key: "", label: "All" }, { key: "snow", label: "Snow" }, { key: "lawn", label: "Lawn" }, { key: "yard", label: "Yard" }]}
+          items={[{ key: "", label: "All" }, { key: "snow", label: "Snow" }, { key: "lawn", label: "Lawn" }, { key: "yard", label: "Yard" }, { key: "junk", label: "Junk" }]}
         />
       </Header>
       {jobs === null && !error ? (

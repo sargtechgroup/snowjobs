@@ -2,11 +2,11 @@ import Ionicons from "@react-native-vector-icons/ionicons";
 import { Image } from "expo-image";
 import { useFocusEffect, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
-import { Share, Text, TextInput, View } from "react-native";
+import { Pressable, Share, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, BACKEND, User } from "@/src/api";
+import { api, BACKEND, EQUIPMENT_OPTIONS, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { setupCard } from "@/src/card";
 import { Header } from "@/src/components/Header";
@@ -45,6 +45,21 @@ export default function Profile() {
       toast(`Your code is ${rewards?.referral.code}`, "success");
     }
   };
+  const toggleEquipment = async (key: string) => {
+    const cur = user?.equipment ?? [];
+    const next = cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key];
+    setBusy("equip");
+    try {
+      const updated = await api<User>("/contractor/equipment", { method: "PUT", body: { equipment: next } });
+      setUser(updated);
+      toast("Equipment updated", "success");
+    } catch (e: any) {
+      toast(e.message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const redeem = async () => {
     setBusy("code");
     try {
@@ -196,6 +211,50 @@ export default function Profile() {
                 <Button testID={`favorite-remove-${f.user_id}`} title="Remove" variant="ghost" style={{ minHeight: 44 }} onPress={() => api<Fav[]>("/favorites", { body: { contractor_id: f.user_id, favorite: false } }).then(setFavs).catch((e) => toast(e.message, "error"))} />
               </View>
             ))}
+          </View>
+        ) : null}
+
+        {isPro ? (
+          <View style={[styles.row, { flexDirection: "column" }]} testID="profile-equipment">
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
+              <Text style={styles.rowTitle}>My equipment</Text>
+              {user?.owns_truck ? (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 4, backgroundColor: "rgba(47,82,51,0.12)", paddingHorizontal: 8, paddingVertical: 3, borderRadius: 99 }}>
+                  <Ionicons name="car" size={13} color={colors.brandPrimary} />
+                  <Text style={{ fontFamily: font.bold, fontSize: 11, color: colors.brandPrimary }}>Junk Removal ready</Text>
+                </View>
+              ) : null}
+            </View>
+            <Text style={styles.email}>Tap to show what equipment you own. Owning a Pickup Truck / Van unlocks Junk Removal jobs.</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+              {EQUIPMENT_OPTIONS.map((item) => {
+                const on = (user?.equipment ?? []).includes(item.key);
+                return (
+                  <Pressable
+                    key={item.key}
+                    testID={`profile-equip-${item.key}`}
+                    disabled={busy === "equip"}
+                    onPress={() => toggleEquipment(item.key)}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 6,
+                      paddingHorizontal: 11,
+                      paddingVertical: 7,
+                      borderRadius: 99,
+                      borderWidth: 1,
+                      borderColor: on ? colors.brandPrimary : colors.border,
+                      backgroundColor: on ? colors.brandPrimary : colors.surface,
+                    }}
+                  >
+                    <Ionicons name={item.icon as any} size={15} color={on ? colors.onBrandPrimary : colors.brandPrimary} />
+                    <Text style={{ fontFamily: font.semibold, fontSize: 12, color: on ? colors.onBrandPrimary : colors.onSurface }}>
+                      {item.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
         ) : null}
 

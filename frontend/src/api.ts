@@ -52,6 +52,19 @@ export async function handle<T>(res: Response): Promise<T> {
 
 export const fileUrl = (path: string) => `${BACKEND}/api/files/${path}?auth=${encodeURIComponent(token ?? "")}`;
 
+export const EQUIPMENT_OPTIONS: { key: string; label: string; icon: string; note?: string }[] = [
+  { key: "truck", label: "Pickup Truck / Van", icon: "car-outline", note: "Required for Junk Removal" },
+  { key: "trailer", label: "Utility / Dump Trailer", icon: "trail-sign-outline" },
+  { key: "snow_blower", label: "Snow Blower", icon: "snow-outline" },
+  { key: "snow_shovel", label: "Snow Shovels", icon: "hammer-outline" },
+  { key: "plow", label: "Truck Snow Plow", icon: "shield-outline" },
+  { key: "lawn_mower", label: "Lawn Mower", icon: "leaf-outline" },
+  { key: "trimmer", label: "String Trimmer", icon: "cut-outline" },
+  { key: "leaf_blower", label: "Leaf Blower", icon: "flash-outline" },
+  { key: "chainsaw", label: "Chainsaw / Hedge Trimmer", icon: "construct-outline" },
+  { key: "dolly", label: "Heavy-Duty Dolly", icon: "cube-outline" },
+];
+
 export type Role = "customer" | "contractor";
 export type User = {
   user_id: string;
@@ -63,6 +76,8 @@ export type User = {
   payout_account_connected?: boolean;
   is_owner?: boolean;
   is_insured?: boolean;
+  equipment?: string[];
+  owns_truck?: boolean;
   contractor_ack?: boolean;
   has_card?: boolean;
   card?: { brand: string; last4: string } | null;
@@ -79,7 +94,7 @@ export type Job = {
   customer_name: string;
   contractor_id: string | null;
   contractor_name: string | null;
-  service: "snow" | "lawn" | "yard";
+  service: "snow" | "lawn" | "yard" | "junk";
   service_label: string;
   sqft: number;
   conditions: string[];

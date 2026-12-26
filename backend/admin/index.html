@@ -1267,7 +1267,7 @@
         $("conditionsWrap").innerHTML = "";
         return;
       }
-      const order = ["snow", "lawn", "yard"];
+      const order = ["snow", "lawn", "yard", "junk"];
       $("serviceRatesWrap").innerHTML = order.map((key) => {
         const svc = (p.services && p.services[key]) || { label: key, rate: 0.05, minimum: 35 };
         return `<div style="border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--surface);">
@@ -1310,7 +1310,7 @@
     $("savePricingBtn").addEventListener("click", async () => {
       try {
         const services = {};
-        for (const key of ["snow", "lawn", "yard"]) {
+        for (const key of ["snow", "lawn", "yard", "junk"]) {
           const rate = parseFloat($("rate-" + key).value);
           const minimum = parseFloat($("min-" + key).value);
           if (!(rate > 0 && rate <= 10)) return toast(`${key}: rate must be between $0.001 and $10/sq ft`, true);

@@ -2,7 +2,7 @@ const { app, BrowserWindow, Menu, shell, dialog } = require("electron");
 const path = require("path");
 const fs = require("fs");
 
-const DEFAULT_URL = "https://snowjobs-e0370c84-fyd6gwe4d7apaehq.westus3-01.azurewebsites.net";
+const DEFAULT_URL = "https://groundworkr.com";
 const CONFIG_FILE = path.join(app.getPath("userData"), "groundworkr-admin-config.json");
 
 function readConfig() {

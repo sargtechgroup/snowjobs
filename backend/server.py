@@ -830,6 +830,36 @@ async def me(user=Depends(current_user)):
     return public_user(user)
 
 
+@api.post("/subscription/sync")
+async def sync_revenuecat_subscription(user=Depends(current_user)):
+    """Verify the user's GroundWorkr Plus ('pro') entitlement via RevenueCat REST API using REVENUECAT_SECRET_KEY."""
+    rc_key = (os.environ.get("REVENUECAT_SECRET_KEY") or "").strip()
+    if not rc_key:
+        raise HTTPException(503, "REVENUECAT_SECRET_KEY is not configured")
+    url = f"https://api.revenuecat.com/v1/subscribers/{quote(user['id'], safe='')}"
+    async with httpx.AsyncClient(timeout=12) as c:
+        r = await c.get(url, headers={"Authorization": f"Bearer {rc_key}", "Accept": "application/json"})
+    if r.status_code not in (200, 201):
+        raise HTTPException(502, f"RevenueCat lookup failed ({r.status_code})")
+    entitlements = ((r.json().get("subscriber") or {}).get("entitlements") or {})
+    pro = entitlements.get("pro") or {}
+    exp_str = pro.get("expires_date")
+    active = False
+    if pro:
+        if not exp_str:
+            active = True
+        else:
+            try:
+                active = _parse_dt(exp_str) > now()
+            except Exception:
+                active = False
+    await db.users.update_one(
+        {"user_id": user["id"]},
+        {"$set": {"is_premium": active, "revenuecat_synced_at": now().isoformat()}},
+    )
+    return {"is_premium": active, "entitlement": "pro", "expires_date": exp_str}
+
+
 @api.post("/auth/logout")
 async def logout(request: Request, response: Response, authorization: str = Header(None)):
     token = request.cookies.get("session_token") or (authorization[7:] if authorization and authorization.startswith("Bearer ") else None)

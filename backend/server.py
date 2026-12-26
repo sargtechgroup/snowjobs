@@ -1796,8 +1796,9 @@ async def owner_dashboard(user=Depends(current_user)):
         pricing = await get_pricing()
         auto_surge = await auto_surge_settings()
     except Exception as exc:
+        err_msg = f"{type(exc).__name__}: {exc}" if str(exc) else repr(exc)
         return {
-            "db_status": {"backend": db_backend, "connected": False, "error": str(exc)},
+            "db_status": {"backend": db_backend, "connected": False, "error": err_msg},
             "stats": {"total_users": 0, "total_contractors": 0, "pending_contractors": 0, "total_jobs": 0,
                       "gross_revenue": 0.0, "platform_fees": 0.0, "contractor_payouts": 0.0, "pending_payouts": 0.0},
             "users": [], "contractors": [], "payments": [], "cashouts": [], "jobs": [], "disputes": [],

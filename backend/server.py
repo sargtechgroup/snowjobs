@@ -34,11 +34,14 @@ load_dotenv(ROOT_DIR / '.env')
 from storage import APP_NAME, get_object, put_object  # noqa: E402
 from emailer import EMAIL_FROM_NAME, send_email  # noqa: E402
 
-if os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD"):
+if os.environ.get("USE_AZURE_SQL") == "true" and os.environ.get("AZURE_SQL_HOST") and os.environ.get("AZURE_SQL_PASSWORD"):
+    from sqldb import Database
+    client = db = Database()
+elif os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD"):
     # The app's data lives in the owner's PostgreSQL database (see pgdb.py).
     from pgdb import Database
     client = db = Database()
-else:  # until the PostgreSQL server accepts the app's connections (USE_POSTGRES=true), keep the built-in database
+else:  # until the SQL/PostgreSQL server accepts the app's connections, keep the built-in database
     mongo_url = os.environ.get('MONGO_URL', 'mongodb://localhost:27017')
     client = AsyncIOMotorClient(mongo_url)
     db = client[os.environ.get('DB_NAME', 'test_database')]
@@ -1779,7 +1782,12 @@ async def owner_auth(body: AdminAuthIn):
 @api.get("/owner/dashboard")
 async def owner_dashboard(user=Depends(current_user)):
     require_owner(user)
-    db_backend = "postgres" if os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD") else "mongodb"
+    if os.environ.get("USE_AZURE_SQL") == "true" and os.environ.get("AZURE_SQL_HOST") and os.environ.get("AZURE_SQL_PASSWORD"):
+        db_backend = "azure_sql"
+    elif os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD"):
+        db_backend = "postgres"
+    else:
+        db_backend = "mongodb"
     try:
         all_users = await db.users.find({}, {"_id": 0}).sort("created_at", -1).to_list(500)
         jobs = await db.jobs.find(LIVE, {"_id": 0, "history": 0, "estimate": 0, "receipt_token": 0}).sort("created_at", -1).to_list(300)

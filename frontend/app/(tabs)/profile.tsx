@@ -40,7 +40,7 @@ export default function Profile() {
   useFocusEffect(loadRewards);
   const shareCode = async () => {
     try {
-      await Share.share({ message: `Join me on YardHero for snow, lawn and yard work. Sign up with my link and get a discount on your first job: ${BACKEND}/api/invite/${rewards?.referral.code} (or add code ${rewards?.referral.code} in your Profile).` });
+      await Share.share({ message: `Join me on GroundWorkr for snow, lawn and yard work. Sign up with my link and get a discount on your first job: ${BACKEND}/api/invite/${rewards?.referral.code} (or add code ${rewards?.referral.code} in your Profile).` });
     } catch {
       toast(`Your code is ${rewards?.referral.code}`, "success");
     }
@@ -280,7 +280,7 @@ export default function Profile() {
         <View style={styles.row} testID="profile-membership">
           <Ionicons name="ribbon" size={22} color={isSubscribed ? colors.success : colors.brandPrimary} />
           <View style={{ flex: 1, gap: space.sm }}>
-            <Text style={styles.rowTitle}>{isSubscribed ? "YardHero Plus member" : "YardHero Plus"}</Text>
+            <Text style={styles.rowTitle}>{isSubscribed ? "GroundWorkr Plus member" : "GroundWorkr Plus"}</Text>
             <Text style={styles.email}>{isPro ? "See new gigs 30 minutes before everyone else." : "Automatic weekly and after-snowfall booking."}</Text>
             <Button testID="profile-membership-button" title={isSubscribed ? "View membership" : "See plans"} variant={isSubscribed ? "ghost" : "primary"} onPress={() => router.push("/paywall")} />
           </View>

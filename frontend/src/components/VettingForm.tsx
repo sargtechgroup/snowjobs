@@ -103,7 +103,7 @@ export function VettingForm() {
       key: "insurance",
       checked: confirmInsurance,
       toggle: () => setConfirmInsurance((v) => !v),
-      text: "I accept liability for my work, carry any required insurance (CGL, commercial auto, and WCB/workers' comp where applicable), and agree to indemnify and hold YardHero harmless.",
+      text: "I accept liability for my work, carry any required insurance (CGL, commercial auto, and WCB/workers' comp where applicable), and agree to indemnify and hold GroundWorkr harmless.",
     },
     {
       key: "privacy",

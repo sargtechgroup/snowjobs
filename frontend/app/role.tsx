@@ -41,7 +41,7 @@ export default function RoleScreen() {
   return (
     <View style={styles.root} testID="role-screen">
       <ScrollView contentContainerStyle={{ padding: space.xl, paddingTop: insets.top + space.xl, gap: space.lg }}>
-        <Text style={styles.h1}>How will you use YardHero?</Text>
+        <Text style={styles.h1}>How will you use GroundWorkr?</Text>
         <Text style={styles.sub}>You can switch between Client and Contractor anytime in Profile.</Text>
         {OPTIONS.map((o, i) => {
           const sel = role === o.role;

@@ -3,7 +3,7 @@ const path = require("path");
 const fs = require("fs");
 
 const DEFAULT_URL = "https://snowjobs-e0370c84-fyd6gwe4d7apaehq.westus3-01.azurewebsites.net";
-const CONFIG_FILE = path.join(app.getPath("userData"), "yardhero-admin-config.json");
+const CONFIG_FILE = path.join(app.getPath("userData"), "groundworkr-admin-config.json");
 
 function readConfig() {
   try {
@@ -23,11 +23,11 @@ let mainWindow = null;
 
 function createWindow() {
   const cfg = readConfig();
-  const serverUrl = process.env.YARDHERO_ADMIN_URL || cfg.serverUrl || DEFAULT_URL;
+  const serverUrl = process.env.GROUNDWORKR_ADMIN_URL || cfg.serverUrl || DEFAULT_URL;
 
   const iconCandidate = path.join(__dirname, "..", "frontend", "assets", "images", "icon.png");
   mainWindow = new BrowserWindow({
-    title: "YardHero Admin — Operations Console",
+    title: "GroundWorkr Admin — Operations Console",
     width: 1380,
     height: 880,
     minWidth: 960,
@@ -51,7 +51,7 @@ function createWindow() {
     if (code === -3) return; // aborted navigation
     const html = `<!doctype html><html><body style="font-family:Segoe UI,sans-serif;background:#F7F7F5;color:#111;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
       <div style="background:#fff;padding:32px;border-radius:14px;border:1px solid #ddd;max-width:420px;text-align:center">
-        <h2 style="color:#2F5233;margin-top:0">Cannot reach YardHero Server</h2>
+        <h2 style="color:#2F5233;margin-top:0">Cannot reach GroundWorkr Server</h2>
         <p style="color:#555;font-size:14px">${desc} (${code})</p>
         <p style="color:#777;font-size:12px">${serverUrl}</p>
         <button onclick="location.href='${serverUrl}'" style="background:#2F5233;color:#fff;border:none;padding:10px 20px;border-radius:8px;font-weight:700;cursor:pointer">Retry Connection</button>
@@ -63,7 +63,7 @@ function createWindow() {
 
   const menu = Menu.buildFromTemplate([
     {
-      label: "YardHero Admin",
+      label: "GroundWorkr Admin",
       submenu: [
         { label: "Reload Console", accelerator: "CmdOrCtrl+R", click: () => mainWindow.reload() },
         {
@@ -85,7 +85,7 @@ function createWindow() {
           click: () => shell.openExternal(serverUrl),
         },
         { type: "separator" },
-        { role: "quit", label: "Exit YardHero Admin" },
+        { role: "quit", label: "Exit GroundWorkr Admin" },
       ],
     },
     {
@@ -114,12 +114,12 @@ function createWindow() {
       label: "Help",
       submenu: [
         {
-          label: "About YardHero Admin",
+          label: "About GroundWorkr Admin",
           click: () => {
             dialog.showMessageBox(mainWindow, {
               type: "info",
-              title: "YardHero Admin",
-              message: "YardHero Operations & Admin Desktop App",
+              title: "GroundWorkr Admin",
+              message: "GroundWorkr Operations & Admin Desktop App",
               detail: `Connected server:\n${serverUrl}\n\nOperated by SargTech Group`,
             });
           },

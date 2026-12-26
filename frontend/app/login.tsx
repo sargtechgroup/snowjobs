@@ -77,10 +77,8 @@ export default function Login() {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.top}>
-            <View style={styles.logo}>
-              <Ionicons name="leaf" size={22} color={colors.onBrandPrimary} />
-            </View>
-            <Text style={styles.brand}>YardHero</Text>
+            <Image source={require("@/assets/images/icon.png")} style={styles.logo} contentFit="cover" />
+            <Text style={styles.brand}>GroundWorkr</Text>
           </View>
 
           <Animated.View entering={FadeInDown.duration(400)} style={styles.content}>

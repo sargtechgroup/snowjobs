@@ -109,6 +109,14 @@ async def terms_page():
     return FileResponse(terms_file, media_type="text/html")
 
 
+@app.get("/logo.png", include_in_schema=False)
+async def brand_logo():
+    logo_file = ROOT_DIR / "admin" / "logo.png"
+    if not logo_file.is_file():
+        raise HTTPException(404, "Logo not found")
+    return FileResponse(logo_file, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
 MONEY_SPLIT = ("contractor_share", "platform_fee")
 
 
@@ -180,7 +188,7 @@ def _verify_admin_token(token: Optional[str]) -> Optional[dict]:
     if not hmac.compare_digest(expected, parts[2]):
         return None
     return {"id": "local_admin", "user_id": "local_admin", "name": "Admin Console",
-            "email": "admin@yardhero.local", "role": "customer", "is_owner": True}
+            "email": "admin@groundworkr.local", "role": "customer", "is_owner": True}
 
 
 async def user_from_auth(authorization: Optional[str], cookie_token: Optional[str] = None) -> dict:
@@ -288,10 +296,10 @@ async def mobile_bounce(return_uri: str, request: Request, session_id: Optional[
     target_json = json.dumps(return_uri.split("#")[0])
     html = f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Returning to YardHero…</title>
+<title>Returning to GroundWorkr…</title>
 <style>body{{font-family:-apple-system,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#F7F7F5;color:#111}}
 .box{{text-align:center;padding:24px;max-width:340px}}a{{display:block;margin-top:18px;padding:14px 24px;background:#2F5233;color:#fff;border-radius:12px;text-decoration:none;font-weight:700;font-size:16px}}p{{color:#555;font-size:14px}}</style>
-</head><body><div class="box"><h2 style="margin:0 0 8px;color:#2F5233">YardHero</h2><p>Tap the button below to return to the app.</p><a id="go" href="#">Open YardHero</a></div>
+</head><body><div class="box"><h2 style="margin:0 0 8px;color:#2F5233">GroundWorkr</h2><p>Tap the button below to return to the app.</p><a id="go" href="#">Open GroundWorkr</a></div>
 <script>
 (function(){{
   var base = {target_json};
@@ -641,15 +649,15 @@ async def auth_forgot_password(body: ForgotPasswordIn, request: Request):
         })
         html = (
             "<div style='font-family:-apple-system,Segoe UI,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111'>"
-            "<h2 style='color:#2F5233;margin-top:0'>YardHero Password Reset</h2>"
-            "<p>Use this one-time verification code in the YardHero app to set a new password:</p>"
+            "<h2 style='color:#2F5233;margin-top:0'>GroundWorkr Password Reset</h2>"
+            "<p>Use this one-time verification code in the GroundWorkr app to set a new password:</p>"
             f"<div style='font-size:32px;font-weight:800;letter-spacing:6px;padding:16px;text-align:center;"
             f"background:#F7F7F5;border-radius:10px;border:1px solid #E2E5E2;margin:20px 0'>{code}</div>"
             "<p style='color:#555;font-size:13px'>This code expires in 15 minutes. "
             "For your security, passwords are encrypted and cannot be emailed in plain text. "
             "If you didn't request this, you can safely ignore this message.</p></div>"
         )
-        await send_email(to=[email], subject="Your YardHero password reset code", html=html, idempotency_key=reset_id)
+        await send_email(to=[email], subject="Your GroundWorkr password reset code", html=html, idempotency_key=reset_id)
 
     return {"ok": True, "message": "If an account exists for that email, a 6-digit reset code has been sent."}
 
@@ -964,11 +972,11 @@ async def invite_landing(code: str, request: Request):
     host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
     web, deep = f"https://{host}/login?invite={code}", f"{APP_SCHEME}://login?invite={code}"
     return f"""<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>YardHero invite</title></head>
+<title>GroundWorkr invite</title></head>
 <body style="font-family:sans-serif;text-align:center;padding:48px 24px;color:#111812;background:#F7F7F5">
-<h2 style="color:#2F5233">You're invited to YardHero</h2>
+<h2 style="color:#2F5233">You're invited to GroundWorkr</h2>
 <p>Your invite code <strong>{code}</strong> gives you 15% off your first job.</p>
-<p><a id="open" href="{deep}" style="display:inline-block;padding:14px 24px;border-radius:12px;background:#2F5233;color:#fff;text-decoration:none;font-weight:bold">Open the YardHero app</a></p>
+<p><a id="open" href="{deep}" style="display:inline-block;padding:14px 24px;border-radius:12px;background:#2F5233;color:#fff;text-decoration:none;font-weight:bold">Open the GroundWorkr app</a></p>
 <p><a href="{web}" style="color:#2F5233">Continue in the browser instead</a></p>
 <script>
 var phone=/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -1234,7 +1242,7 @@ async def geocode(address: str) -> Optional[tuple[float, float]]:
         async with httpx.AsyncClient(timeout=6) as c:
             r = await c.get("https://nominatim.openstreetmap.org/search",
                             params={"q": address, "format": "json", "limit": 1},
-                            headers={"User-Agent": "YardHero/1.0"})
+                            headers={"User-Agent": "GroundWorkr/1.0"})
         hit = r.json()[0]
         return float(hit["lat"]), float(hit["lon"])
     except Exception:
@@ -2354,7 +2362,7 @@ def _build_receipt_data(job: dict, client_user: Optional[dict], contractor_user:
     """Build a tax/payment-compliant receipt dict. viewer is 'customer', 'contractor', or 'owner'."""
     issued_at = job.get("completed_at") or job.get("updated_at") or job.get("created_at") or now().isoformat()
     year = str(issued_at)[:4]
-    receipt_no = f"YH-{year}-{job['id'][-6:].upper()}"
+    receipt_no = f"GW-{year}-{job['id'][-6:].upper()}"
 
     est_lines = list((job.get("estimate") or {}).get("lines") or [])
     est_total = round2((job.get("estimate") or {}).get("total", job.get("price", 0)))
@@ -2427,7 +2435,7 @@ def _build_receipt_data(job: dict, client_user: Optional[dict], contractor_user:
         "after_photo": job.get("after_photo"),
         "viewer": viewer,
         "legal_notice": (
-            "Issued by YardHero (SargTech Group) on behalf of the independent service provider. "
+            "Issued by GroundWorkr (SargTech Group) on behalf of the independent service provider. "
             "Retain this receipt for your personal, tax, and expense records."
         ),
     }
@@ -2494,12 +2502,12 @@ def _render_receipt_html(rec: dict, photo_urls: dict[str, Optional[str]], printa
     sqft_part = f' · {rec["sqft"]} sq ft' if rec.get("sqft") else ""
     return (
         f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-        f'<title>Receipt {escape(rec["receipt_number"])} — YardHero</title>{style_block}</head>'
+        f'<title>Receipt {escape(rec["receipt_number"])} — GroundWorkr</title>{style_block}</head>'
         f'<body style="margin:0;background:#F7F7F5;font-family:-apple-system,BlinkMacSystemFont,Arial,sans-serif;color:#111812">'
         f'<table role="presentation" width="100%" style="max-width:600px;margin:20px auto;background:#fff;border:1px solid #E2E6E2;border-radius:14px">'
         f'<tr><td style="padding:28px">{print_btn}'
         f'<div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #2F5233;padding-bottom:16px">'
-        f'<div><div style="font-size:22px;font-weight:800;color:#2F5233">YardHero</div>'
+        f'<div><div style="font-size:22px;font-weight:800;color:#2F5233">GroundWorkr</div>'
         f'<div style="font-size:12px;color:#5b635b">{escape(rec["merchant"]["operator"])}{tax_id_line}</div></div>'
         f'<div style="text-align:right"><div style="font-size:12px;color:#5b635b">RECEIPT</div>'
         f'<div style="font-size:14px;font-weight:700">{escape(rec["receipt_number"])}</div>'
@@ -3416,7 +3424,7 @@ async def owner_auth(body: AdminAuthIn, request: Request, response: Response):
             raise HTTPException(503, "ADMIN_PASSWORD is not configured in backend/.env")
         if not hmac.compare_digest(body.password, secret):
             raise HTTPException(401, "Invalid admin password")
-        return {"token": _make_admin_token(), "user": {"name": "Admin Console", "email": "admin@yardhero.local", "is_owner": True}}
+        return {"token": _make_admin_token(), "user": {"name": "Admin Console", "email": "admin@groundworkr.local", "is_owner": True}}
     if body.token:
         user = await user_from_auth(f"Bearer {body.token}")
         require_owner(user)
@@ -3876,12 +3884,12 @@ async def owner_surge_forecast(user=Depends(current_user)):
 
 # ---------------------------------------------------------------- sample data (clearly labelled, removable by the owner)
 SAMPLE_PEOPLE = [
-    {"user_id": "sample_client_1", "name": "Sample Client · Dana", "email": "dana@sample.yardhero.app", "role": "customer"},
-    {"user_id": "sample_client_2", "name": "Sample Client · Marcus", "email": "marcus@sample.yardhero.app", "role": "customer"},
-    {"user_id": "sample_contractor_1", "name": "Sample Contractor · Lee", "email": "lee@sample.yardhero.app",
+    {"user_id": "sample_client_1", "name": "Sample Client · Dana", "email": "dana@sample.groundworkr.app", "role": "customer"},
+    {"user_id": "sample_client_2", "name": "Sample Client · Marcus", "email": "marcus@sample.groundworkr.app", "role": "customer"},
+    {"user_id": "sample_contractor_1", "name": "Sample Contractor · Lee", "email": "lee@sample.groundworkr.app",
      "role": "contractor", "vetting_status": "approved", "independent_contractor_ack_at": "sample",
      "vetting": {"phone": "555-0100", "experience": "Sample profile: 3 seasons of snow and lawn work.", "id_photo": None}},
-    {"user_id": "sample_contractor_2", "name": "Sample Contractor · Priya", "email": "priya@sample.yardhero.app",
+    {"user_id": "sample_contractor_2", "name": "Sample Contractor · Priya", "email": "priya@sample.groundworkr.app",
      "role": "contractor", "vetting_status": "pending", "independent_contractor_ack_at": "sample",
      "vetting": {"phone": "555-0101", "experience": "Sample application waiting for your review.", "id_photo": None}},
 ]

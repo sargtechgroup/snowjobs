@@ -142,7 +142,7 @@ export default function FindScreen() {
   const dist = (j: Job) => (coords && j.lat != null && j.lng != null ? milesBetween(coords, { lat: j.lat, lng: j.lng }) : undefined);
   const myRating = user?.rating ?? 5.0;
   const hasPriority = isSubscribed || Boolean(user?.is_premium) || myRating >= 4.75;
-  // Rating-based priority queue for best lots: 4.75+ or YardHero Plus = instant access;
+  // Rating-based priority queue for best lots: 4.75+ or GroundWorkr Plus = instant access;
   // 4.5–4.74 = 10 min delay; 4.0–4.49 = 20 min delay; < 4.0 = 30 min delay. Paying for Plus bypasses rating delays!
   const delayMin = hasPriority ? 0 : myRating >= 4.5 ? 10 : myRating >= 4.0 ? 20 : 30;
   const tierCutoff = delayMin > 0 ? new Date(Date.now() - delayMin * 60 * 1000).toISOString() : "";
@@ -337,7 +337,7 @@ export default function FindScreen() {
                 {early.length ? (
                   <Pressable testID="early-access-banner" onPress={() => router.push("/paywall")} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: colors.brandSecondary }}>
                     <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 12, color: colors.onBrandSecondary }}>
-                      {early.length} top gig{early.length > 1 ? "s" : ""} reserved for 5★ pros &amp; YardHero Plus ({delayMin} min wait at ★ {myRating.toFixed(1)}). Upgrade to bypass!
+                      {early.length} top gig{early.length > 1 ? "s" : ""} reserved for 5★ pros &amp; GroundWorkr Plus ({delayMin} min wait at ★ {myRating.toFixed(1)}). Upgrade to bypass!
                     </Text>
                     <Text style={{ fontFamily: font.bold, fontSize: 12, color: colors.brandPrimary }}>Get Plus</Text>
                   </Pressable>

@@ -32,7 +32,7 @@ type Ctx = {
 const AuthContext = createContext<Ctx>(null as any);
 export const useAuth = () => useContext(AuthContext);
 
-const SIGNIN_WINDOW = "yardhero_signin";
+const SIGNIN_WINDOW = "groundworkr_signin";
 
 const extractSessionId = (url?: string | null) => {
   if (!url) return null;

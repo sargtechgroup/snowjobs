@@ -34,7 +34,7 @@ export default function TermsScreen() {
             <Text style={styles.introTitle}>{TERMS_OPERATOR}</Text>
           </View>
           <Text style={styles.body}>
-            By creating an account, posting a job, or accepting gigs on YardHero, you agree to these Terms &amp; Conditions. Please read each section carefully.
+            By creating an account, posting a job, or accepting gigs on GroundWorkr, you agree to these Terms &amp; Conditions. Please read each section carefully.
           </Text>
           <View style={styles.chips}>
             {TERMS_SECTIONS.map((s) => (
@@ -79,7 +79,7 @@ export default function TermsScreen() {
         ))}
 
         <Text style={styles.footer}>
-          We may update these Terms from time to time. Continued use of YardHero after updates constitutes acceptance of the revised Terms.
+          We may update these Terms from time to time. Continued use of GroundWorkr after updates constitutes acceptance of the revised Terms.
         </Text>
       </ScrollView>
     </View>

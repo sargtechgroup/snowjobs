@@ -1,6 +1,6 @@
 const { contextBridge } = require("electron");
 
-contextBridge.exposeInMainWorld("yardheroDesktop", {
+contextBridge.exposeInMainWorld("groundworkrDesktop", {
   platform: process.platform,
   isDesktopApp: true,
 });

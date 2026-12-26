@@ -1,15 +1,15 @@
 {
-  "name": "yardhero-admin-windows",
+  "name": "groundworkr-admin-windows",
   "version": "1.0.0",
-  "description": "YardHero Operations & Admin Desktop App for Windows",
+  "description": "GroundWorkr Operations & Admin Desktop App for Windows",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "build:win": "electron-builder --win portable nsis"
   },
   "build": {
-    "appId": "com.sargtechgroup.yardhero.admin",
-    "productName": "YardHero Admin",
+    "appId": "com.sargtechgroup.groundworkr.admin",
+    "productName": "GroundWorkr Admin",
     "win": {
       "target": [
         "portable",

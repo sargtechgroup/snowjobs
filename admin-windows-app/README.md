@@ -1,6 +1,6 @@
-# YardHero Admin — Windows Desktop App
+# GroundWorkr Admin — Windows Desktop App
 
-Standalone Windows desktop application for YardHero office workers and administrators.
+Standalone Windows desktop application for GroundWorkr office workers and administrators.
 
 ## Features Included
 - **Worker Login:** Individual office workers sign in with their own encrypted email + password (accounts with `Owner / Admin` permission), or Master Admin Password.
@@ -8,7 +8,7 @@ Standalone Windows desktop application for YardHero office workers and administr
 - **Always Up to Date:** Connects securely to your live Azure backend (`https://snowjobs-e0370c84-fyd6gwe4d7apaehq.westus3-01.azurewebsites.net`).
 
 ## Run on Windows
-Double-click **`Start YardHero Admin.bat`** or run:
+Double-click **`Start GroundWorkr Admin.bat`** or run:
 ```powershell
 npm.cmd start
 ```
@@ -17,4 +17,4 @@ npm.cmd start
 ```powershell
 npm.cmd run build:win
 ```
-The installer (`YardHero Admin Setup 1.0.0.exe`) and portable `.exe` will be created in `dist/`.
+The installer (`GroundWorkr Admin Setup 1.0.0.exe`) and portable `.exe` will be created in `dist/`.

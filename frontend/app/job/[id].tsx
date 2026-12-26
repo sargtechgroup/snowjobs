@@ -370,7 +370,7 @@ export default function JobDetail() {
               </>
             ) : (
               <>
-                <Text style={styles.body}>Same place, same work, today&apos;s price. {job.contractor_name ?? "Your contractor"} gets first pick for 24 hours.{isSubscribed ? "" : " Automatic weekly and after-snowfall booking are part of YardHero Plus."}</Text>
+                <Text style={styles.body}>Same place, same work, today&apos;s price. {job.contractor_name ?? "Your contractor"} gets first pick for 24 hours.{isSubscribed ? "" : " Automatic weekly and after-snowfall booking are part of GroundWorkr Plus."}</Text>
                 <Button testID="rebook-once-button" title="Book again" icon="refresh" loading={busy === "rebook"} onPress={() => rebook(null)} />
                 <Button testID="rebook-weekly-button" title="Repeat every week" icon="repeat" variant="secondary" loading={busy === "rebook-weekly"} onPress={() => (isSubscribed ? rebook("weekly") : router.push("/paywall"))} />
                 {job.service === "snow" && job.lat != null ? (

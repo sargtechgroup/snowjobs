@@ -37,7 +37,7 @@ export default function Welcome() {
     <View style={[styles.root, { paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.xl }]} testID="welcome-screen">
       <View style={styles.top}>
         <View>
-          <Text style={styles.brand}>YardHero</Text>
+          <Text style={styles.brand}>GroundWorkr</Text>
           <Text style={styles.company} testID="welcome-company-name">by {COMPANY_NAME}</Text>
         </View>
         <Pressable onPress={finish} hitSlop={12} style={styles.skip} testID="welcome-skip-button">

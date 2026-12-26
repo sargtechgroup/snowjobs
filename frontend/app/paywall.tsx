@@ -39,7 +39,7 @@ export default function Paywall() {
     setConfirm(null);
     try {
       await purchase(pkg);
-      toast("You're a YardHero Plus member", "success");
+      toast("You're a GroundWorkr Plus member", "success");
     } catch (e: any) {
       if (e?.userCancelled) return;
       toast(e?.message === "identity_not_ready" ? "Your account isn't ready for purchases yet. Try again in a moment." : e?.message ?? "Purchase failed", "error");
@@ -63,7 +63,7 @@ export default function Paywall() {
         </Pressable>
       </View>
       <ScrollView contentContainerStyle={{ padding: space.xl, paddingTop: 0, gap: space.lg, paddingBottom: insets.bottom + space.xl }}>
-        <Text style={styles.h1}>YardHero Plus</Text>
+        <Text style={styles.h1}>GroundWorkr Plus</Text>
         <Text style={styles.body}>One membership for both sides of the app. Job payments are separate and unchanged.</Text>
         {PERKS.map(([icon, title, body]) => (
           <View key={title} style={styles.perk}>

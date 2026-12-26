@@ -5,7 +5,7 @@ export type TermsSection = {
 };
 
 export const TERMS_LAST_UPDATED = "December 25, 2026";
-export const TERMS_OPERATOR = "YardHero (operated by SargTech Group)";
+export const TERMS_OPERATOR = "GroundWorkr (operated by SargTech Group)";
 
 export const TERMS_SECTIONS: TermsSection[] = [
   {
@@ -17,15 +17,15 @@ export const TERMS_SECTIONS: TermsSection[] = [
       "Payment Authorization & Hold: A valid payment card on file is required to post a job. An authorization hold for the estimated total is placed on your card when you submit a job and is captured when an approved contractor accepts it.",
       "Optional Post-Job Tips: Tips are never applied to the initial job payment. After a job is completed, you may optionally add a tip as a separate charge to your card on file. Your contractor receives 100% of every tip.",
       "Photo Verification & Review: Contractors upload before and after photos for every job. You may review the completed work and photos, leave a rating, or open a dispute if work was not completed as described.",
-      "Respectful Conduct: Harassment, unsafe working conditions, or attempts to circumvent platform payments with a contractor met through YardHero may result in posting suspension or account termination.",
+      "Respectful Conduct: Harassment, unsafe working conditions, or attempts to circumvent platform payments with a contractor met through GroundWorkr may result in posting suspension or account termination.",
     ],
   },
   {
     id: "contractors",
     title: "2. Contractors",
     items: [
-      "Independent Contractor Status: Contractors using YardHero are independent service providers, not employees, agents, or partners of YardHero. You control your own schedule, tools, equipment, transportation, taxes, and any required local licenses or insurance.",
-      "Vetting & Identity Verification: Before accepting jobs, you must submit valid identification and experience details for review. YardHero reserves the right to approve, reject, or revoke contractor access at any time.",
+      "Independent Contractor Status: Contractors using GroundWorkr are independent service providers, not employees, agents, or partners of GroundWorkr. You control your own schedule, tools, equipment, transportation, taxes, and any required local licenses or insurance.",
+      "Vetting & Identity Verification: Before accepting jobs, you must submit valid identification and experience details for review. GroundWorkr reserves the right to approve, reject, or revoke contractor access at any time.",
       "Mandatory Photo Proof: You must take and upload a clear 'before' photo prior to starting work and a clear 'after' photo upon completion. Jobs without verifiable photo proof may be ineligible for payout.",
       "Service Quality & Punctuality: Once you accept a job, you agree to complete it safely, thoroughly, and within the scheduled window. Repeated cancellations, no-shows, or poor quality work may result in removal from the platform.",
       "Payouts & Holds: Your payout for each job is shown upfront before you accept. Payouts require a connected bank account through our payment processor (Stripe). Your first cashout unlocks 7 days after your first completed job; thereafter, each completed job unlocks for cashout 24 hours after completion, subject to no open disputes.",
@@ -38,9 +38,9 @@ export const TERMS_SECTIONS: TermsSection[] = [
     items: [
       "Account Security: You are responsible for safeguarding your login credentials and using a strong password. Never share your account or verification codes with anyone. Notify us immediately if you suspect unauthorized access.",
       "Eligibility & Accuracy: You must be at least 18 years old and provide truthful registration, contact, and billing information. Creating duplicate accounts to abuse promotions or bypass suspensions is prohibited.",
-      "Prohibited Activities: You may not scrape, reverse-engineer, disrupt, or misuse the YardHero website, mobile app, APIs, or messaging system, nor upload unlawful, fraudulent, or unrelated images.",
-      "Content License: By uploading job photos, profile details, or chat messages, you grant YardHero a limited license to store and display that content to provide the service, verify work, and resolve disputes.",
-      "Platform Role & Liability: YardHero provides a technology marketplace connecting Clients and independent Contractors. To the maximum extent permitted by law, YardHero is not liable for indirect, incidental, or consequential damages, property damage, or personal injury arising from services performed by independent Contractors.",
+      "Prohibited Activities: You may not scrape, reverse-engineer, disrupt, or misuse the GroundWorkr website, mobile app, APIs, or messaging system, nor upload unlawful, fraudulent, or unrelated images.",
+      "Content License: By uploading job photos, profile details, or chat messages, you grant GroundWorkr a limited license to store and display that content to provide the service, verify work, and resolve disputes.",
+      "Platform Role & Liability: GroundWorkr provides a technology marketplace connecting Clients and independent Contractors. To the maximum extent permitted by law, GroundWorkr is not liable for indirect, incidental, or consequential damages, property damage, or personal injury arising from services performed by independent Contractors.",
     ],
   },
   {

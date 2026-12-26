@@ -7,7 +7,7 @@ import requests
 # `or`, not a default= argument: the platform sets this to "" when it has no value.
 STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
 STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
-APP_NAME = "yardhero"
+APP_NAME = "groundworkr"
 
 
 def _local_root() -> Path:

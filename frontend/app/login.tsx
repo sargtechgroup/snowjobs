@@ -1,6 +1,7 @@
 import Ionicons from "@react-native-vector-icons/ionicons";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
+import { useRouter } from "expo-router";
 import React, { useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
@@ -18,6 +19,7 @@ export default function Login() {
   const styles = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { signIn, signInWithEmail, registerWithEmail, requestPasswordReset, confirmPasswordReset, clearError, error, busy } = useAuth();
 
   const [role, setRole] = useState<Role>("customer");
@@ -256,6 +258,12 @@ export default function Login() {
                 <Ionicons name="shield-checkmark-outline" size={14} color={colors.muted} />
                 <Text style={styles.secText}>Passwords encrypted with scrypt · secure keychain sessions</Text>
               </View>
+
+              <Pressable testID="login-terms-link" onPress={() => router.push("/terms")} style={{ alignSelf: "center", paddingVertical: 4 }}>
+                <Text style={styles.termsText}>
+                  By continuing, you agree to our <Text style={styles.linkText}>Terms &amp; Conditions</Text>
+                </Text>
+              </Pressable>
             </View>
           </Animated.View>
         </ScrollView>
@@ -336,6 +344,7 @@ const useStyles = makeStyles((c) => ({
   secRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 2 },
   secText: { fontFamily: font.medium, fontSize: 11, color: c.muted },
   linkText: { fontFamily: font.semibold, fontSize: 13, color: c.brandPrimary },
+  termsText: { fontFamily: font.medium, fontSize: 12, color: c.muted, textAlign: "center" },
   infoNote: { fontFamily: font.medium, fontSize: 13, color: c.onSurface, backgroundColor: c.surfaceSecondary, padding: space.md, borderRadius: radius.md, borderWidth: 1, borderColor: c.border },
   error: { fontFamily: font.semibold, fontSize: 13, color: c.onError, backgroundColor: c.error, padding: space.md, borderRadius: radius.md, overflow: "hidden" },
 }));

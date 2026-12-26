@@ -215,6 +215,7 @@ export default function Profile() {
         {user?.is_owner ? (
           <Button testID="office-dashboard-button" title="Office dashboard" icon="grid-outline" onPress={() => router.push("/owner")} />
         ) : null}
+        <Button testID="terms-button" title="Terms & Conditions" icon="document-text-outline" variant="ghost" onPress={() => router.push("/terms")} />
         <Button testID="switch-role-button" title={isPro ? "Switch to Client" : "Switch to Contractor"} icon="swap-horizontal" variant="secondary" onPress={switchRole} loading={busy === "role"} />
         <Button testID="sign-out-button" title="Sign out" icon="log-out-outline" variant="ghost" onPress={signOut} />
       </KeyboardAwareScrollView>

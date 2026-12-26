@@ -96,6 +96,14 @@ async def health():
     return {"status": "ok"}
 
 
+@app.get("/terms", include_in_schema=False, response_class=HTMLResponse)
+async def terms_page():
+    terms_file = ROOT_DIR / "admin" / "terms.html"
+    if not terms_file.is_file():
+        raise HTTPException(404, "Terms not found")
+    return FileResponse(terms_file, media_type="text/html")
+
+
 MONEY_SPLIT = ("contractor_share", "platform_fee")
 
 

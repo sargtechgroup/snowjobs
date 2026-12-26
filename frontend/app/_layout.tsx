@@ -37,11 +37,11 @@ function Gate() {
     if (user === undefined) return;
     const first = segments[0] as string | undefined;
     if (user === null) {
-      if (first === "login" || first === "welcome") return;
+      if (first === "login" || first === "welcome" || first === "terms") return;
       // first visit on this phone: show the short intro before sign-in
       storage.getItem(WELCOME_SEEN_KEY, false).then((seen) => router.replace(seen ? "/login" : "/welcome"));
     } else if (!user.role || wantRole) {
-      if (first !== "role") router.replace("/role");
+      if (first !== "role" && first !== "terms") router.replace("/role");
     } else if (!first || first === "login" || first === "welcome" || first === "role") {
       router.replace(user.role === "contractor" ? "/find" : "/jobs");
     }

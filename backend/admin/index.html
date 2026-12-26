@@ -889,6 +889,20 @@
     </div>
   </div>
 
+  <!-- Full Job Profile Modal -->
+  <div id="jobModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:920px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:12px;">
+        <div>
+          <h2 id="jmTitle" style="margin:0;font-size:20px;">Job Profile</h2>
+          <div id="jmSub" class="cell-sub"></div>
+        </div>
+        <button id="jmCloseBtn" class="btn btn-outline btn-sm" type="button">Close</button>
+      </div>
+      <div id="jmBody" style="margin-top:14px;">Loading…</div>
+    </div>
+  </div>
+
   <div id="toastStack" class="toast-stack"></div>
 
   <script>
@@ -1109,7 +1123,11 @@
         ? `<div class="empty">No jobs recorded yet.</div>`
         : `<table><thead><tr><th>Service &amp; Address</th><th>Status</th><th>Total</th><th>Contractor</th><th>Fee</th><th>Payout</th></tr></thead><tbody>` +
           jobs.map((j) => `<tr>
-            <td><div class="cell-main">${esc(j.service_label || j.service)}</div><div class="cell-sub">${esc(j.address)}</div></td>
+            <td>
+              <div class="cell-main">${esc(j.service_label || j.service)}</div>
+              <div class="cell-sub">${esc(j.address)}</div>
+              <div style="margin-top:4px;"><button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button></div>
+            </td>
             <td>${statusBadge(j.status)}</td>
             <td class="cell-main">${money(j.price)}</td>
             <td>${money(j.contractor_share)}</td>
@@ -1143,7 +1161,11 @@
         ? `<div class="empty">No matching job payouts.</div>`
         : `<table><thead><tr><th>Job</th><th>Client / Contractor</th><th>Total</th><th>Contractor Share</th><th>Platform Fee</th><th>Payout Status</th><th>Update</th></tr></thead><tbody>` +
           completedJobs.map((j) => `<tr>
-            <td><div class="cell-main">${esc(j.service_label || j.service)}</div><div class="cell-sub">${esc(j.address)}</div></td>
+            <td>
+              <div class="cell-main">${esc(j.service_label || j.service)}</div>
+              <div class="cell-sub">${esc(j.address)}</div>
+              <div style="margin-top:4px;"><button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button></div>
+            </td>
             <td><div class="cell-sub">Client: ${esc(j.customer_name || j.customer_id)}</div><div class="cell-sub">Pro: ${esc(j.contractor_name || j.contractor_id || "—")}</div></td>
             <td class="cell-main">${money(j.price)}</td>
             <td>${money(j.contractor_share)}</td>
@@ -1259,7 +1281,11 @@
         ? `<div class="empty">No open disputes.</div>`
         : `<table><thead><tr><th>Job</th><th>Contractor</th><th>Dispute Reason</th><th>Actions</th></tr></thead><tbody>` +
           disputes.map((j) => `<tr>
-            <td><div class="cell-main">${esc(j.service_label || j.service)}</div><div class="cell-sub">${esc(j.address)}</div></td>
+            <td>
+              <div class="cell-main">${esc(j.service_label || j.service)}</div>
+              <div class="cell-sub">${esc(j.address)}</div>
+              <div style="margin-top:4px;"><button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button></div>
+            </td>
             <td>${esc(j.contractor_name || j.contractor_id || "—")}</td>
             <td>${esc(j.dispute?.reason || "—")}</td>
             <td><div class="actions-row">
@@ -1275,7 +1301,11 @@
         ? `<div class="empty">No jobs match your filter.</div>`
         : `<table><thead><tr><th>Job &amp; Address</th><th>Client</th><th>Status</th><th>Price</th><th>Assigned Contractor</th><th>Created</th></tr></thead><tbody>` +
           jobs.map((j) => `<tr>
-            <td><div class="cell-main">${esc(j.service_label || j.service)}</div><div class="cell-sub">${esc(j.address)}</div></td>
+            <td>
+              <div class="cell-main">${esc(j.service_label || j.service)}</div>
+              <div class="cell-sub">${esc(j.address)}</div>
+              <div style="margin-top:4px;"><button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button></div>
+            </td>
             <td>${esc(j.customer_name || j.customer_id || "—")}</td>
             <td>${statusBadge(j.status)}</td>
             <td class="cell-main">${money(j.price)}${j.cancellation_fee ? `<div class="cell-sub">Cancel fee: ${money(j.cancellation_fee)}</div>` : ""}</td>
@@ -1302,12 +1332,170 @@
 
     // Mutations
     window.decideContractor = async (userId, approve) => {
+      let reason = "";
+      if (!approve) {
+        const input = window.prompt("Rejection comment (shown to contractor so they can fix & resubmit):", "Please upload a clearer photo ID or update your application details.");
+        if (input === null) return;
+        reason = input.trim();
+      }
       try {
         await apiFetch(`/api/owner/contractors/${encodeURIComponent(userId)}/decision`, {
-          method: "POST", body: JSON.stringify({ approve }),
+          method: "POST", body: JSON.stringify({ approve, reason }),
         });
-        toast(approve ? "Contractor approved" : "Contractor rejected");
+        toast(approve ? "Contractor approved" : "Contractor rejected with feedback");
         await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    };
+
+    // Full Job Profile Inspector
+    $("jmCloseBtn").addEventListener("click", () => $("jobModal").classList.remove("open"));
+    $("jobModal").addEventListener("click", (e) => { if (e.target === $("jobModal")) $("jobModal").classList.remove("open"); });
+
+    window.viewJobProfile = async (jobId) => {
+      $("jobModal").classList.add("open");
+      $("jmTitle").textContent = "Loading job profile…";
+      $("jmSub").textContent = jobId;
+      $("jmBody").innerHTML = `<div class="empty">Loading…</div>`;
+      try {
+        const d = await apiFetch(`/api/owner/jobs/${encodeURIComponent(jobId)}/profile`);
+        const j = d.job;
+        const fileLink = (p) => p ? `/api/files/${encodeURI(p)}?auth=${encodeURIComponent(state.token)}` : "";
+        $("jmTitle").textContent = `${j.service_label || j.service} — ${money(j.price)}`;
+        $("jmSub").textContent = `${j.address} · Status: ${j.status} · ID: ${j.id}`;
+        const issuesHtml = (d.issues || []).length === 0
+          ? `<div class="empty" style="padding:14px;">No issues logged on this job.</div>`
+          : (d.issues || []).map((iss) => `
+            <div class="profile-box" style="margin-bottom:10px;border-left:4px solid ${iss.status === "resolved" ? "var(--success)" : iss.severity === "high" ? "var(--error)" : "var(--warning)"};">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <strong>${esc(iss.title)}</strong>
+                <div>${statusBadge(iss.status)} <span class="badge badge-gray">${esc(iss.severity)}</span></div>
+              </div>
+              <div class="cell-sub" style="margin:4px 0;">Opened by ${esc(iss.opened_by_name)} (${esc(iss.opened_by_role)}) · ${fmtDate(iss.created_at)}</div>
+              <div style="margin:6px 0;">${esc(iss.description)}</div>
+              ${(iss.comments || []).map((c) => `<div style="margin-top:6px;padding:6px 10px;background:#fff;border-radius:8px;border:1px solid var(--border);font-size:12px;"><strong>${esc(c.author_name)} (${esc(c.author_role)}):</strong> ${esc(c.text)} <span class="cell-sub">· ${fmtDate(c.at)}</span></div>`).join("")}
+              <div class="actions-row" style="margin-top:8px;">
+                <input id="irep-${esc(iss.id)}" type="text" placeholder="Reply to this issue…" style="flex:1;padding:6px 10px;font-size:12px;" />
+                <button class="btn btn-outline btn-sm" onclick="replyJobIssue('${esc(j.id)}','${esc(iss.id)}')">Reply</button>
+                ${iss.status !== "resolved" ? `<button class="btn btn-success btn-sm" onclick="replyJobIssue('${esc(j.id)}','${esc(iss.id)}','resolved')">Resolve</button>` : ""}
+              </div>
+            </div>`).join("");
+
+        const msgsHtml = (d.messages || []).length === 0
+          ? `<div class="empty" style="padding:14px;">No chat messages yet.</div>`
+          : (d.messages || []).map((m) => `
+            <div style="padding:8px 12px;margin-bottom:6px;border-radius:8px;background:${m.sender_role === "admin" ? "#E8F5E9" : "var(--surface)"};border:1px solid var(--border);font-size:13px;">
+              <strong>${esc(m.sender_name || "User")}</strong> <span class="cell-sub">· ${fmtDate(m.created_at)}</span>
+              <div style="margin-top:2px;">${esc(m.text)}</div>
+            </div>`).join("");
+
+        const logsHtml = (d.activity_log || []).length === 0
+          ? `<div class="empty" style="padding:14px;">No activity log entries yet.</div>`
+          : `<table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Detail</th></tr></thead><tbody>` +
+            [...(d.activity_log || [])].reverse().map((l) => `<tr><td>${fmtDate(l.at)}</td><td>${esc(l.actor_name)} (${esc(l.actor_role)})</td><td class="mono">${esc(l.action)}</td><td>${esc(l.detail)}</td></tr>`).join("") +
+            `</tbody></table>`;
+
+        $("jmBody").innerHTML = `
+          <div class="profile-grid">
+            <div class="profile-box">
+              <h4>Client</h4>
+              <div><strong>${esc(j.customer_name || d.client?.name || "—")}</strong></div>
+              <div class="cell-sub">${esc(d.client?.email || "—")}</div>
+              <div class="cell-sub mono">${esc(d.client?.client_uuid || j.customer_id)}</div>
+              ${j.rating ? `<div style="margin-top:6px;">Client Rating: ★ ${j.rating.stars} ${j.rating.comment ? "— “" + esc(j.rating.comment) + "”" : ""}</div>` : ""}
+            </div>
+            <div class="profile-box">
+              <h4>Contractor</h4>
+              <div><strong>${esc(j.contractor_name || d.contractor?.name || "Unassigned")}</strong></div>
+              <div class="cell-sub">${esc(d.contractor?.email || "—")}</div>
+              <div class="cell-sub mono">${esc(d.contractor?.contractor_uuid || j.contractor_id || "—")}</div>
+              ${j.mileage ? `<div style="margin-top:6px;">Mileage: ${j.mileage.distance_km} km (${j.mileage.distance_mi} mi)</div>` : ""}
+            </div>
+            <div class="profile-box">
+              <h4>Schedule, ETA &amp; Financials</h4>
+              <div><strong>Schedule:</strong> ${esc(j.scheduled_arrival || j.scheduled_for || "Flexible")}</div>
+              <div><strong>ETA:</strong> ${j.eta_minutes ? `~${j.eta_minutes} min (${j.eta_distance_km} km)` : "—"}</div>
+              <div><strong>Total:</strong> ${money(j.price)} · <strong>Pro Payout:</strong> ${money(j.contractor_share)}</div>
+              <div><strong>Tip:</strong> ${money(j.tip_amount || 0)} · <strong>Cancel Fee:</strong> ${money(j.cancellation_fee || 0)}</div>
+            </div>
+          </div>
+
+          <h3 style="margin:14px 0 8px;font-size:14px;">Before &amp; After Photos</h3>
+          <div class="profile-grid">
+            <div class="profile-box">
+              <h4>Before Photo</h4>
+              ${j.before_photo?.path ? `<img src="${fileLink(j.before_photo.path)}" style="width:100%;max-height:240px;object-fit:cover;border-radius:8px;margin-top:6px;" /><div class="cell-sub">${fmtDate(j.before_photo.at)}</div>` : `<div class="cell-sub">Not uploaded yet</div>`}
+            </div>
+            <div class="profile-box">
+              <h4>After Photo</h4>
+              ${j.after_photo?.path ? `<img src="${fileLink(j.after_photo.path)}" style="width:100%;max-height:240px;object-fit:cover;border-radius:8px;margin-top:6px;" /><div class="cell-sub">${fmtDate(j.after_photo.at)}</div>` : `<div class="cell-sub">Not uploaded yet</div>`}
+            </div>
+          </div>
+
+          <h3 style="margin:14px 0 8px;font-size:14px;">Issues (${(d.issues || []).length})</h3>
+          ${issuesHtml}
+          <div class="profile-box" style="margin-top:8px;">
+            <h4>Log New Issue on This Job</h4>
+            <div style="display:grid;grid-template-columns:1fr 120px;gap:8px;margin-bottom:8px;">
+              <input id="newIssTitle" type="text" placeholder="Issue title (e.g. Missed walkway, gate left open)" />
+              <select id="newIssSev"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option></select>
+            </div>
+            <div class="actions-row">
+              <input id="newIssDesc" type="text" placeholder="Describe the issue…" style="flex:1;" />
+              <button class="btn btn-primary btn-sm" onclick="addJobIssue('${esc(j.id)}')">Add Issue</button>
+            </div>
+          </div>
+
+          <h3 style="margin:16px 0 8px;font-size:14px;">Client ↔ Contractor Communication (${(d.messages || []).length})</h3>
+          ${msgsHtml}
+          <div class="actions-row" style="margin-top:8px;">
+            <input id="adminJobMsg" type="text" placeholder="Post a message to client & contractor…" style="flex:1;" />
+            <button class="btn btn-primary btn-sm" onclick="sendAdminJobMsg('${esc(j.id)}')">Send Message</button>
+          </div>
+
+          <h3 style="margin:16px 0 8px;font-size:14px;">Per-Job Activity Log (${(d.activity_log || []).length})</h3>
+          ${logsHtml}
+        `;
+      } catch (err) {
+        $("jmBody").innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+      }
+    };
+
+    window.addJobIssue = async (jobId) => {
+      const title = ($("newIssTitle")?.value || "").trim();
+      const description = ($("newIssDesc")?.value || "").trim();
+      const severity = $("newIssSev")?.value || "medium";
+      if (title.length < 3 || description.length < 5) return toast("Enter issue title and description", true);
+      try {
+        await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/issues`, {
+          method: "POST", body: JSON.stringify({ title, description, severity, category: "admin" }),
+        });
+        toast("Issue added");
+        await viewJobProfile(jobId);
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.replyJobIssue = async (jobId, issueId, status) => {
+      const inp = document.getElementById("irep-" + issueId);
+      const text = (inp ? inp.value.trim() : "") || (status === "resolved" ? "Marked resolved by office." : "");
+      if (!text) return toast("Enter a reply first", true);
+      try {
+        await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/issues/${encodeURIComponent(issueId)}/reply`, {
+          method: "POST", body: JSON.stringify({ text, ...(status ? { status } : {}) }),
+        });
+        toast(status === "resolved" ? "Issue resolved" : "Reply added");
+        await viewJobProfile(jobId);
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.sendAdminJobMsg = async (jobId) => {
+      const text = ($("adminJobMsg")?.value || "").trim();
+      if (!text) return toast("Enter a message first", true);
+      try {
+        await apiFetch(`/api/owner/jobs/${encodeURIComponent(jobId)}/comment`, {
+          method: "POST", body: JSON.stringify({ text }),
+        });
+        toast("Message sent");
+        await viewJobProfile(jobId);
       } catch (err) { toast(err.message, true); }
     };
 

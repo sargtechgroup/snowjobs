@@ -215,6 +215,9 @@ def public_user(u: dict) -> dict:
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "is_owner": bool(u.get("is_owner")),
         "is_insured": bool((u.get("vetting") or {}).get("coi_photo")),
+        "vetting_rejection_reason": (u.get("vetting") or {}).get("rejection_reason"),
+        "vetting_phone": (u.get("vetting") or {}).get("phone"),
+        "vetting_experience": (u.get("vetting") or {}).get("experience"),
         "equipment": list(u.get("equipment") or []),
         "owns_truck": "truck" in (u.get("equipment") or []),
         "rating": u.get("rating", 5.0), "rating_count": u.get("rating_count", 0),
@@ -1581,11 +1584,40 @@ async def set_favorite(body: FavoriteIn, user=Depends(current_user)):
     return await favorites_of(await db.users.find_one({"user_id": user["id"]}, {"_id": 0}))
 
 
-async def transition(job_id: str, expect: dict, changes: dict, status: Optional[str] = None) -> dict:
-    upd = {"$set": {**changes, "updated_at": now().isoformat()}}
+async def log_job_event(job_id: str, action: str, detail: str = "", actor: Optional[dict] = None) -> None:
+    """Append a structured audit entry to the job's per-job activity log."""
+    entry = {
+        "id": f"log_{uuid.uuid4().hex[:10]}",
+        "at": now().isoformat(),
+        "action": action,
+        "detail": detail,
+        "actor_id": (actor or {}).get("id") or (actor or {}).get("user_id") or "system",
+        "actor_name": (actor or {}).get("name") or "System",
+        "actor_role": "admin" if (actor or {}).get("is_owner") else ((actor or {}).get("role") or "system"),
+    }
+    await db.jobs.update_one({"id": job_id}, {"$push": {"activity_log": entry}})
+
+
+async def transition(job_id: str, expect: dict, changes: dict, status: Optional[str] = None,
+                     log_action: Optional[str] = None, log_detail: str = "", actor: Optional[dict] = None) -> dict:
+    ts = now().isoformat()
+    upd: dict = {"$set": {**changes, "updated_at": ts}}
+    push_ops: dict = {}
     if status:
         upd["$set"]["status"] = status
-        upd["$push"] = {"history": {"status": status, "at": now().isoformat()}}
+        push_ops["history"] = {"status": status, "at": ts}
+    if log_action or status:
+        push_ops["activity_log"] = {
+            "id": f"log_{uuid.uuid4().hex[:10]}",
+            "at": ts,
+            "action": log_action or f"status:{status}",
+            "detail": log_detail or (f"Job status changed to {status}" if status else ""),
+            "actor_id": (actor or {}).get("id") or (actor or {}).get("user_id") or "system",
+            "actor_name": (actor or {}).get("name") or "System",
+            "actor_role": "admin" if (actor or {}).get("is_owner") else ((actor or {}).get("role") or "system"),
+        }
+    if push_ops:
+        upd["$push"] = push_ops
     res = await db.jobs.update_one({"id": job_id, **LIVE, **expect}, upd)
     if not res.modified_count:
         raise HTTPException(409, "Job changed, please refresh")
@@ -2316,8 +2348,117 @@ async def send_message(job_id: str, body: MessageIn, user=Depends(current_user))
     if job["status"] == "cancelled":
         raise HTTPException(400, "This job was cancelled")
     msg = {"id": str(uuid.uuid4()), "job_id": job_id, "sender_id": user["id"], "sender_name": user.get("name"),
+           "sender_role": "admin" if user.get("is_owner") else (user.get("role") or "user"),
            "text": body.text.strip(), "created_at": now().isoformat()}
     await db.messages.insert_one(msg.copy())
+    await log_job_event(job_id, "message", f"Message sent: {body.text.strip()[:80]}", user)
+    return msg
+
+
+# ---------------------------------------------------------------- Multiple Issues per Job
+class IssueIn(BaseModel):
+    category: str = Field(default="quality", max_length=40)
+    title: str = Field(min_length=3, max_length=120)
+    description: str = Field(min_length=5, max_length=1200)
+    severity: Literal["low", "medium", "high"] = "medium"
+
+
+class IssueReplyIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+    status: Optional[Literal["open", "in_review", "resolved"]] = None
+
+
+@api.post("/jobs/{job_id}/issues")
+async def create_job_issue(job_id: str, body: IssueIn, user=Depends(current_user)):
+    """Allow clients, contractors, or admins to log multiple issues on a job."""
+    job = await get_job(job_id)
+    if user["id"] not in (job["customer_id"], job.get("contractor_id")) and not user.get("is_owner"):
+        raise HTTPException(404, "Job not found")
+    role = "admin" if user.get("is_owner") else ("client" if user["id"] == job["customer_id"] else "contractor")
+    issue = {
+        "id": f"iss_{uuid.uuid4().hex[:10]}",
+        "category": body.category.strip() or "general",
+        "title": body.title.strip(),
+        "description": body.description.strip(),
+        "severity": body.severity,
+        "status": "open",
+        "opened_by": user["id"],
+        "opened_by_name": user.get("name") or "User",
+        "opened_by_role": role,
+        "created_at": now().isoformat(),
+        "comments": [],
+    }
+    await db.jobs.update_one({"id": job_id}, {"$push": {"issues": issue}, "$set": {"updated_at": now().isoformat()}})
+    await log_job_event(job_id, "issue_opened", f"[{body.severity.upper()}] {issue['title']}", user)
+    return await get_job(job_id)
+
+
+@api.post("/jobs/{job_id}/issues/{issue_id}/reply")
+async def reply_job_issue(job_id: str, issue_id: str, body: IssueReplyIn, user=Depends(current_user)):
+    """Reply to a specific job issue and optionally update its status."""
+    job = await get_job(job_id)
+    if user["id"] not in (job["customer_id"], job.get("contractor_id")) and not user.get("is_owner"):
+        raise HTTPException(404, "Job not found")
+    issues = list(job.get("issues") or [])
+    target = next((i for i in issues if i.get("id") == issue_id), None)
+    if not target:
+        raise HTTPException(404, "Issue not found")
+    role = "admin" if user.get("is_owner") else ("client" if user["id"] == job["customer_id"] else "contractor")
+    reply = {
+        "id": f"rep_{uuid.uuid4().hex[:8]}",
+        "author_id": user["id"],
+        "author_name": user.get("name") or "User",
+        "author_role": role,
+        "text": body.text.strip(),
+        "at": now().isoformat(),
+    }
+    target.setdefault("comments", []).append(reply)
+    if body.status and (user.get("is_owner") or body.status == "resolved"):
+        target["status"] = body.status
+        if body.status == "resolved":
+            target["resolved_at"] = now().isoformat()
+            target["resolved_by"] = user.get("name") or user["id"]
+    await db.jobs.update_one({"id": job_id}, {"$set": {"issues": issues, "updated_at": now().isoformat()}})
+    await log_job_event(job_id, "issue_reply", f"Reply on '{target['title']}': {body.text.strip()[:80]}", user)
+    return await get_job(job_id)
+
+
+@api.get("/owner/jobs/{job_id}/profile")
+async def owner_job_profile(job_id: str, user=Depends(current_user)):
+    """Complete job profile for Admin: details, before/after photos, client & contractor, chat, multiple issues & activity log."""
+    require_owner(user)
+    job = await get_job(job_id)
+    client_u = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0, "password_hash": 0})
+    pro_u = await db.users.find_one({"user_id": job.get("contractor_id")}, {"_id": 0, "password_hash": 0}) if job.get("contractor_id") else None
+    messages = await db.messages.find({"job_id": job_id}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    txs = await db.payment_transactions.find({"job_id": job_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    return {
+        "job": job,
+        "client": client_u,
+        "contractor": pro_u,
+        "messages": messages,
+        "issues": job.get("issues") or [],
+        "activity_log": job.get("activity_log") or [],
+        "transactions": txs,
+    }
+
+
+@api.post("/owner/jobs/{job_id}/comment")
+async def owner_job_comment(job_id: str, body: MessageIn, user=Depends(current_user)):
+    """Admin posts a message directly into the job's client-contractor chat thread."""
+    require_owner(user)
+    await get_job(job_id)
+    msg = {
+        "id": str(uuid.uuid4()),
+        "job_id": job_id,
+        "sender_id": user["id"],
+        "sender_name": f"{user.get('name') or 'Admin'} (Office)",
+        "sender_role": "admin",
+        "text": body.text.strip(),
+        "created_at": now().isoformat(),
+    }
+    await db.messages.insert_one(msg.copy())
+    await log_job_event(job_id, "admin_comment", body.text.strip()[:120], user)
     return msg
 
 
@@ -2578,14 +2719,30 @@ async def owner_overview(user=Depends(current_user)):
 
 class DecisionIn(BaseModel):
     approve: bool
+    reason: str = Field("", max_length=600)
 
 
 @api.post("/owner/contractors/{user_id}/decision")
 async def vet_contractor(user_id: str, body: DecisionIn, user=Depends(current_user)):
     require_owner(user)
-    res = await db.users.update_one({"user_id": user_id, "vetting_status": {"$in": ["pending", "approved", "rejected"]}}, {
-        "$set": {"vetting_status": "approved" if body.approve else "rejected",
-                 "vetting.decided_at": now().isoformat(), "vetting.decided_by": user["id"]}})
+    ts = now().isoformat()
+    reason = body.reason.strip()
+    set_fields: dict = {
+        "vetting_status": "approved" if body.approve else "rejected",
+        "vetting.decided_at": ts,
+        "vetting.decided_by": user["id"],
+        "vetting.rejection_reason": None if body.approve else (reason or "Please review and update your application details."),
+    }
+    upd: dict = {"$set": set_fields}
+    if not body.approve:
+        upd["$push"] = {
+            "vetting.rejection_history": {
+                "reason": set_fields["vetting.rejection_reason"],
+                "at": ts,
+                "by": user.get("name") or user["id"],
+            }
+        }
+    res = await db.users.update_one({"user_id": user_id, "vetting_status": {"$in": ["pending", "approved", "rejected"]}}, upd)
     if not res.matched_count:
         raise HTTPException(404, "Application not found")
     return {"ok": True}

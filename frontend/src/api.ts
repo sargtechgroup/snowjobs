@@ -86,11 +86,34 @@ export type User = {
   has_card?: boolean;
   card?: { brand: string; last4: string } | null;
   vetting_status?: "pending" | "approved" | "rejected" | null;
+  vetting_rejection_reason?: string | null;
+  vetting_phone?: string | null;
+  vetting_experience?: string | null;
   rating: number;
   rating_count: number;
   posting_paused?: boolean;
 };
 
+export type JobIssue = {
+  id: string;
+  category: string;
+  title: string;
+  description: string;
+  severity: "low" | "medium" | "high";
+  status: "open" | "in_review" | "resolved";
+  opened_by_name: string;
+  opened_by_role: string;
+  created_at: string;
+  comments?: { id: string; author_name: string; author_role: string; text: string; at: string }[];
+};
+export type JobLogEntry = {
+  id: string;
+  at: string;
+  action: string;
+  detail: string;
+  actor_name: string;
+  actor_role: string;
+};
 export type JobStatus = "open" | "accepted" | "in_progress" | "completed" | "paid" | "cancelled";
 export type Job = {
   id: string;
@@ -126,6 +149,8 @@ export type Job = {
   tip_amount?: number;
   tip_at?: string | null;
   mileage?: { distance: number; unit: "km" | "mi"; distance_km: number; distance_mi: number; source: string; note?: string; recorded_at: string } | null;
+  issues?: JobIssue[];
+  activity_log?: JobLogEntry[];
   lat: number | null;
   lng: number | null;
   is_demo?: boolean;

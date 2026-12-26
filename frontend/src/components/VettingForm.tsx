@@ -20,8 +20,8 @@ export function VettingForm() {
   const toast = useToast();
   const router = useRouter();
   const { user, setUser, refresh } = useAuth();
-  const [phone, setPhone] = useState("");
-  const [experience, setExperience] = useState("");
+  const [phone, setPhone] = useState(user?.vetting_phone ?? "");
+  const [experience, setExperience] = useState(user?.vetting_experience ?? "");
   const [equipment, setEquipment] = useState<string[]>(user?.equipment ?? []);
   const [insuranceExpiry, setInsuranceExpiry] = useState("");
   const [idPhoto, setIdPhoto] = useState<ImagePickerAsset | null>(null);
@@ -118,9 +118,19 @@ export function VettingForm() {
       <Text style={styles.title}>{user?.vetting_status === "rejected" ? "Application not approved" : "Get approved to take jobs"}</Text>
       <Text style={styles.body}>
         {user?.vetting_status === "rejected"
-          ? "You can update your details and apply again."
+          ? "Review the office note below, fix the issue, and submit your updated application."
           : "Every contractor is vetted before accepting gigs. Submit your details, photo ID, and legal confirmations below."}
       </Text>
+
+      {user?.vetting_status === "rejected" && user?.vetting_rejection_reason ? (
+        <View style={styles.rejectCard} testID="vetting-rejection-reason">
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Ionicons name="alert-circle" size={18} color={colors.error} />
+            <Text style={[styles.legalTitle, { color: colors.error }]}>Office feedback — what to fix</Text>
+          </View>
+          <Text style={[styles.checkText, { fontFamily: font.semibold }]}>{user.vetting_rejection_reason}</Text>
+        </View>
+      ) : null}
 
       <Text style={styles.label}>Phone number</Text>
       <TextInput testID="vetting-phone-input" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="(555) 123-4567" placeholderTextColor={colors.muted} style={styles.field} />
@@ -214,6 +224,7 @@ const useStyles = makeStyles((c) => ({
   idRow: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.lg, minHeight: 56, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.brandTertiary },
   idText: { flex: 1, fontFamily: font.semibold, fontSize: 14, color: c.onSurface },
   legalCard: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: space.lg, gap: space.md, marginTop: space.sm },
+  rejectCard: { backgroundColor: "rgba(198, 40, 40, 0.08)", borderRadius: radius.lg, borderWidth: 1, borderColor: c.error, padding: space.lg, gap: space.xs },
   legalTitle: { fontFamily: font.bold, fontSize: 15, color: c.onSurface },
   checkRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   checkText: { flex: 1, fontFamily: font.regular, fontSize: 13, lineHeight: 19, color: c.onSurface },

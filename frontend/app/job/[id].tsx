@@ -43,6 +43,12 @@ export default function JobDetail() {
   const [scheduleInput, setScheduleInput] = useState("");
   const [mileageInput, setMileageInput] = useState("");
   const [mileageUnit, setMileageUnit] = useState<"km" | "mi">("km");
+  const [showIssueForm, setShowIssueForm] = useState(false);
+  const [issueTitle, setIssueTitle] = useState("");
+  const [issueDesc, setIssueDesc] = useState("");
+  const [issueSeverity, setIssueSeverity] = useState<"low" | "medium" | "high">("medium");
+  const [issueReply, setIssueReply] = useState<Record<string, string>>({});
+  const [showLog, setShowLog] = useState(false);
   const [stars, setStars] = useState(5);
   const [comment, setComment] = useState("");
   const [reason, setReason] = useState("");
@@ -113,6 +119,22 @@ export default function JobDetail() {
       });
       return handle<Job>(res);
     }, `${kind === "before" ? "Before" : "After"} photo saved`);
+
+  const submitIssue = async () => {
+    if (issueTitle.trim().length < 3) return toast("Enter a short issue title", "error");
+    if (issueDesc.trim().length < 5) return toast("Describe the issue", "error");
+    await run("issue-new", post("issues", { title: issueTitle.trim(), description: issueDesc.trim(), severity: issueSeverity, category: "job" }), "Issue logged");
+    setIssueTitle("");
+    setIssueDesc("");
+    setShowIssueForm(false);
+  };
+
+  const replyIssue = async (issueId: string, status?: "resolved") => {
+    const txt = (issueReply[issueId] || "").trim() || (status === "resolved" ? "Marked resolved." : "");
+    if (!txt) return toast("Enter a comment first", "error");
+    await run(`issue-${issueId}`, post(`issues/${issueId}/reply`, { text: txt, ...(status ? { status } : {}) }), status === "resolved" ? "Issue marked resolved" : "Comment added");
+    setIssueReply((prev) => ({ ...prev, [issueId]: "" }));
+  };
 
   const shareLiveLocation = async () => {
     setBusy("live-loc");
@@ -634,6 +656,123 @@ export default function JobDetail() {
                 />
               </>
             )}
+          </View>
+        ) : null}
+
+        {isCustomer || isAssigned ? (
+          <View style={styles.card} testID="job-issues-card">
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <Text style={styles.title}>Issues ({(job.issues ?? []).length})</Text>
+              <Pressable onPress={() => setShowIssueForm((v) => !v)} testID="toggle-issue-form">
+                <Text style={{ fontFamily: font.bold, fontSize: 13, color: colors.brandPrimary }}>
+                  {showIssueForm ? "Cancel" : "+ Report issue"}
+                </Text>
+              </Pressable>
+            </View>
+            {showIssueForm ? (
+              <View style={{ gap: space.sm }}>
+                <TextInput
+                  testID="issue-title-input"
+                  value={issueTitle}
+                  onChangeText={setIssueTitle}
+                  placeholder="Issue title (e.g. Missed walkway, ice patch, gate)"
+                  placeholderTextColor={colors.muted}
+                  style={styles.field}
+                />
+                <TextInput
+                  testID="issue-desc-input"
+                  value={issueDesc}
+                  onChangeText={setIssueDesc}
+                  multiline
+                  placeholder="Describe what needs attention…"
+                  placeholderTextColor={colors.muted}
+                  style={[styles.field, styles.multi]}
+                />
+                <View style={{ flexDirection: "row", gap: space.sm }}>
+                  {(["low", "medium", "high"] as const).map((sev) => (
+                    <Pressable
+                      key={sev}
+                      onPress={() => setIssueSeverity(sev)}
+                      style={{
+                        flex: 1,
+                        alignItems: "center",
+                        paddingVertical: 8,
+                        borderRadius: radius.md,
+                        borderWidth: 1,
+                        borderColor: issueSeverity === sev ? colors.brandPrimary : colors.border,
+                        backgroundColor: issueSeverity === sev ? colors.brandPrimary : colors.surface,
+                      }}
+                    >
+                      <Text style={{ fontFamily: font.bold, fontSize: 12, color: issueSeverity === sev ? colors.onBrandPrimary : colors.onSurface }}>
+                        {sev.toUpperCase()}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <Button testID="issue-submit-button" title="Submit issue" icon="alert-circle-outline" loading={busy === "issue-new"} onPress={submitIssue} />
+              </View>
+            ) : null}
+            {(job.issues ?? []).length === 0 ? (
+              <Text style={styles.body}>No issues reported on this job. You can log multiple issues if needed.</Text>
+            ) : (
+              (job.issues ?? []).map((iss) => (
+                <View key={iss.id} style={{ padding: space.md, borderRadius: radius.md, borderWidth: 1, borderColor: iss.status === "resolved" ? colors.success : colors.border, backgroundColor: colors.surface, gap: 6 }}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                    <Text style={{ fontFamily: font.bold, fontSize: 14, color: colors.onSurface, flex: 1 }}>{iss.title}</Text>
+                    <Text style={{ fontFamily: font.bold, fontSize: 11, color: iss.status === "resolved" ? colors.success : colors.error }}>
+                      {iss.status.toUpperCase()} · {iss.severity.toUpperCase()}
+                    </Text>
+                  </View>
+                  <Text style={styles.body}>{iss.description}</Text>
+                  <Text style={{ fontFamily: font.medium, fontSize: 11, color: colors.muted }}>
+                    By {iss.opened_by_name} ({iss.opened_by_role})
+                  </Text>
+                  {(iss.comments ?? []).map((c) => (
+                    <View key={c.id} style={{ padding: 8, borderRadius: radius.sm, backgroundColor: colors.surfaceSecondary }}>
+                      <Text style={{ fontFamily: font.semibold, fontSize: 12, color: colors.onSurface }}>
+                        {c.author_name} ({c.author_role}): <Text style={{ fontFamily: font.regular }}>{c.text}</Text>
+                      </Text>
+                    </View>
+                  ))}
+                  {iss.status !== "resolved" ? (
+                    <View style={{ gap: 6, marginTop: 4 }}>
+                      <TextInput
+                        value={issueReply[iss.id] ?? ""}
+                        onChangeText={(t) => setIssueReply((p) => ({ ...p, [iss.id]: t }))}
+                        placeholder="Add a comment on this issue…"
+                        placeholderTextColor={colors.muted}
+                        style={[styles.field, { height: 42 }]}
+                      />
+                      <View style={{ flexDirection: "row", gap: space.sm }}>
+                        <Button title="Reply" variant="ghost" style={{ flex: 1, minHeight: 40 }} loading={busy === `issue-${iss.id}`} onPress={() => replyIssue(iss.id)} />
+                        <Button title="Mark resolved" variant="secondary" style={{ flex: 1, minHeight: 40 }} loading={busy === `issue-${iss.id}`} onPress={() => replyIssue(iss.id, "resolved")} />
+                      </View>
+                    </View>
+                  ) : null}
+                </View>
+              ))
+            )}
+          </View>
+        ) : null}
+
+        {(job.activity_log ?? []).length > 0 ? (
+          <View style={styles.card} testID="job-log-card">
+            <Pressable onPress={() => setShowLog((v) => !v)} style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+              <Text style={styles.title}>Job activity log ({(job.activity_log ?? []).length})</Text>
+              <Ionicons name={showLog ? "chevron-up" : "chevron-down"} size={18} color={colors.muted} />
+            </Pressable>
+            {showLog ? (
+              <View style={{ gap: 8 }}>
+                {[...(job.activity_log ?? [])].reverse().map((l) => (
+                  <View key={l.id} style={{ borderLeftWidth: 2, borderLeftColor: colors.brandPrimary, paddingLeft: 10 }}>
+                    <Text style={{ fontFamily: font.semibold, fontSize: 12, color: colors.onSurface }}>{l.detail || l.action}</Text>
+                    <Text style={{ fontFamily: font.regular, fontSize: 11, color: colors.muted }}>
+                      {l.actor_name} ({l.actor_role}) · {new Date(l.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            ) : null}
           </View>
         ) : null}
 

@@ -713,6 +713,10 @@
             </div>
           </div>
           <div id="serviceRatesWrap" style="padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;"></div>
+          <div style="padding:0 20px 18px;max-width:320px;">
+            <label class="field-label" for="cancelFeePct">Default Cancellation Fee (% after contractor accepts)</label>
+            <input id="cancelFeePct" type="number" step="1" min="0" max="100" value="25" />
+          </div>
         </div>
 
         <div class="card">
@@ -1172,7 +1176,7 @@
             <td><div class="cell-main">${esc(j.service_label || j.service)}</div><div class="cell-sub">${esc(j.address)}</div></td>
             <td>${esc(j.customer_name || j.customer_id || "—")}</td>
             <td>${statusBadge(j.status)}</td>
-            <td class="cell-main">${money(j.price)}</td>
+            <td class="cell-main">${money(j.price)}${j.cancellation_fee ? `<div class="cell-sub">Cancel fee: ${money(j.cancellation_fee)}</div>` : ""}</td>
             <td>
               ${j.status === "open" && approvedPros.length > 0
                 ? `<div class="actions-row">
@@ -1182,7 +1186,13 @@
                     </select>
                     <button class="btn btn-primary btn-sm" onclick="assignJob('${esc(j.id)}')">Assign</button>
                   </div>`
-                : esc(j.contractor_name || j.contractor_id || "Unassigned")}
+                : j.status === "cancelled"
+                  ? `<div class="actions-row">
+                      <input id="cfee-${esc(j.id)}" type="number" step="0.5" min="0" value="${Number(j.cancellation_fee || 0).toFixed(2)}" style="width:86px;padding:5px 7px;font-size:12px;" />
+                      <button class="btn btn-outline btn-sm" onclick="overrideCancelFee('${esc(j.id)}')">Set Fee</button>
+                      <button class="btn btn-success btn-sm" onclick="overrideCancelFee('${esc(j.id)}', 0)">Waive</button>
+                    </div>`
+                  : esc(j.contractor_name || j.contractor_id || "Unassigned")}
             </td>
             <td>${fmtDate(j.created_at)}</td>
           </tr>`).join("") + `</tbody></table>`;
@@ -1252,6 +1262,20 @@
       } catch (err) { toast(err.message, true); }
     };
 
+    window.overrideCancelFee = async (jobId, forcedAmt) => {
+      const inp = document.getElementById("cfee-" + jobId);
+      const fee_amount = typeof forcedAmt === "number" ? forcedAmt : parseFloat(inp ? inp.value : "0");
+      if (Number.isNaN(fee_amount) || fee_amount < 0) return toast("Enter a valid fee amount", true);
+      try {
+        await apiFetch(`/api/owner/jobs/${encodeURIComponent(jobId)}/cancel-fee`, {
+          method: "POST",
+          body: JSON.stringify({ fee_amount, note: fee_amount === 0 ? "Fee waived by admin" : "Admin override" }),
+        });
+        toast(fee_amount === 0 ? "Cancellation fee waived" : `Cancellation fee updated to ${money(fee_amount)}`);
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    };
+
     window.decideDispute = async (jobId, uphold) => {
       try {
         await apiFetch(`/api/owner/disputes/${encodeURIComponent(jobId)}/decision`, {
@@ -1269,7 +1293,7 @@
         $("conditionsWrap").innerHTML = "";
         return;
       }
-      const order = ["snow", "lawn", "yard", "junk"];
+      const order = ["snow", "lawn", "yard", "junk", "pressure_wash", "gutter", "pet_waste"];
       $("serviceRatesWrap").innerHTML = order.map((key) => {
         const svc = (p.services && p.services[key]) || { label: key, rate: 0.05, minimum: 35 };
         return `<div style="border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--surface);">
@@ -1292,6 +1316,10 @@
             </div>`;
           }).join("");
 
+      if ($("cancelFeePct")) {
+        $("cancelFeePct").value = Math.round((Number(p.cancellation_fee_pct ?? 0.25)) * 100);
+      }
+
       if (p.surge && p.surge.multiplier > 1) {
         $("surgeStatusText").innerHTML = `<strong style="color:var(--brand);">ACTIVE: ×${Number(p.surge.multiplier).toFixed(2)}</strong> until ${esc(fmtDate(p.surge.until))}${p.surge.note ? " — " + esc(p.surge.note) : ""}`;
         $("surgeMult").value = Number(p.surge.multiplier).toFixed(2);
@@ -1312,7 +1340,7 @@
     $("savePricingBtn").addEventListener("click", async () => {
       try {
         const services = {};
-        for (const key of ["snow", "lawn", "yard", "junk"]) {
+        for (const key of ["snow", "lawn", "yard", "junk", "pressure_wash", "gutter", "pet_waste"]) {
           const rate = parseFloat($("rate-" + key).value);
           const minimum = parseFloat($("min-" + key).value);
           if (!(rate > 0 && rate <= 10)) return toast(`${key}: rate must be between $0.001 and $10/sq ft`, true);
@@ -1325,9 +1353,11 @@
           if (Number.isNaN(pct) || pct < 0 || pct > 200) throw new Error("Condition modifiers must be between 0% and 200%");
           conditions[inp.dataset.condKey] = pct / 100;
         });
+        const cancelPctRaw = parseFloat($("cancelFeePct")?.value ?? "25");
+        const cancellation_fee_pct = Number.isNaN(cancelPctRaw) ? 0.25 : Math.max(0, Math.min(100, cancelPctRaw)) / 100;
         await apiFetch("/api/owner/pricing", {
           method: "PUT",
-          body: JSON.stringify({ services, conditions }),
+          body: JSON.stringify({ services, conditions, cancellation_fee_pct }),
         });
         toast("Pricing & modifiers saved");
         await loadDashboard();

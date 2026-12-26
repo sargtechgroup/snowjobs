@@ -40,6 +40,7 @@ export default function JobDetail() {
   const [newPrice, setNewPrice] = useState("");
   const [priceNote, setPriceNote] = useState("");
   const [tipInput, setTipInput] = useState("");
+  const [scheduleInput, setScheduleInput] = useState("");
   const [mileageInput, setMileageInput] = useState("");
   const [mileageUnit, setMileageUnit] = useState<"km" | "mi">("km");
   const [stars, setStars] = useState(5);
@@ -112,6 +113,26 @@ export default function JobDetail() {
       });
       return handle<Job>(res);
     }, `${kind === "before" ? "Before" : "After"} photo saved`);
+
+  const shareLiveLocation = async () => {
+    setBusy("live-loc");
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== "granted") return toast("Location permission needed to share live location & ETA", "error");
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      await run("live-loc", post("location", { lat: loc.coords.latitude, lng: loc.coords.longitude }), "Live location & ETA updated");
+    } catch {
+      toast("Could not read GPS location", "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveSchedule = async () => {
+    if (scheduleInput.trim().length < 2) return toast("Enter a scheduled arrival time (e.g. Today 3:30 PM)", "error");
+    await run("schedule", post("schedule", { scheduled_arrival: scheduleInput.trim() }), "Arrival schedule updated");
+    setScheduleInput("");
+  };
 
   const saveMileage = async (dist: number, unit: "km" | "mi", source: "gps" | "manual") => {
     if (!(dist > 0 && dist <= 5000)) return toast("Enter a valid distance", "error");
@@ -223,7 +244,20 @@ export default function JobDetail() {
               <Text style={[styles.lineAmt, { flex: 1 }]}>Top contractor of {job.contractor_top_month}</Text>
             </View>
           ) : null}
-          {job.refund_status ? <Info icon="return-down-back-outline" text={job.refund_status === "refunded" ? "Payment refunded to the client's card." : "Refund needs attention — the office has been notified."} /> : null}
+          {job.scheduled_arrival ? <Info icon="calendar-outline" text={`Confirmed arrival: ${job.scheduled_arrival}`} /> : null}
+          {job.eta_minutes ? (
+            <Info
+              icon="navigate-circle-outline"
+              text={`Live ETA: ~${job.eta_minutes} min (${(job.eta_distance_km ?? 0).toFixed(1)} km / ${(job.eta_distance_mi ?? 0).toFixed(1)} mi away)`}
+            />
+          ) : null}
+          {job.hold_status === "authorized" && job.status === "open" ? (
+            <Info icon="card-outline" text="Authorization hold placed on client card (captured when accepted)." />
+          ) : null}
+          {job.cancellation_fee ? (
+            <Info icon="alert-circle-outline" text={`Cancellation fee applied: ${money(job.cancellation_fee)}`} />
+          ) : null}
+          {job.refund_status ? <Info icon="return-down-back-outline" text={job.refund_status === "refunded" ? "Payment refunded to the client's card." : job.refund_status === "partial_refund" ? "Partial refund issued after cancellation fee." : job.refund_status === "released" ? "Authorization hold released." : "Refund needs attention — the office has been notified."} /> : null}
         </View>
 
         <BeforeAfter job={job} />
@@ -356,8 +390,71 @@ export default function JobDetail() {
               <Button title="Update my equipment" icon="car-outline" variant="secondary" onPress={() => router.push("/profile")} />
             </View>
           ) : (
-            <Button testID="job-accept-button" title="Accept gig" icon="checkmark" loading={busy === "accept"} onPress={() => run("accept", post("accept"), "Gig accepted — the client has paid")} />
+            <View style={styles.card} testID="accept-schedule-card">
+              <Text style={styles.title}>Accept &amp; set arrival time</Text>
+              <TextInput
+                testID="accept-schedule-input"
+                value={scheduleInput}
+                onChangeText={setScheduleInput}
+                placeholder="Arrival time (e.g. Today 3:30 PM, Tomorrow 9:00 AM)"
+                placeholderTextColor={colors.muted}
+                style={styles.field}
+              />
+              <Button
+                testID="job-accept-button"
+                title="Accept gig"
+                icon="checkmark"
+                loading={busy === "accept"}
+                onPress={() => run("accept", post("accept", { scheduled_arrival: scheduleInput.trim() || null }), "Gig accepted — schedule confirmed")}
+              />
+            </View>
           )
+        ) : null}
+
+        {(isAssigned || isCustomer) && ["accepted", "in_progress"].includes(job.status) ? (
+          <View style={styles.card} testID="live-eta-card">
+            <Text style={styles.title}>Live location &amp; ETA</Text>
+            {job.eta_minutes ? (
+              <Text style={[styles.body, { color: colors.brandPrimary, fontFamily: font.bold }]}>
+                ETA ~{job.eta_minutes} min · {(job.eta_distance_km ?? 0).toFixed(1)} km ({(job.eta_distance_mi ?? 0).toFixed(1)} mi) away
+              </Text>
+            ) : (
+              <Text style={styles.body}>
+                {isAssigned
+                  ? "Share your live location so the client can see your real-time ETA."
+                  : "Share your live pin so your contractor has exact arrival coordinates & ETA."}
+              </Text>
+            )}
+            <Button
+              testID="share-location-button"
+              title={isAssigned ? "Share my live location & ETA" : "Share my location pin"}
+              icon="locate-outline"
+              variant="secondary"
+              loading={busy === "live-loc"}
+              onPress={shareLiveLocation}
+            />
+            {isAssigned ? (
+              <View style={{ gap: space.sm, marginTop: space.xs }}>
+                <TextInput
+                  testID="update-schedule-input"
+                  value={scheduleInput}
+                  onChangeText={setScheduleInput}
+                  placeholder={job.scheduled_arrival ? `Current: ${job.scheduled_arrival} — update…` : "Set scheduled arrival time (e.g. Today 4:00 PM)"}
+                  placeholderTextColor={colors.muted}
+                  style={styles.field}
+                />
+                <Button
+                  testID="update-schedule-button"
+                  title="Update arrival schedule"
+                  icon="time-outline"
+                  variant="ghost"
+                  loading={busy === "schedule"}
+                  disabled={scheduleInput.trim().length < 2}
+                  onPress={saveSchedule}
+                />
+              </View>
+            ) : null}
+          </View>
         ) : null}
 
         {isAssigned && job.status === "accepted" ? (
@@ -542,7 +639,13 @@ export default function JobDetail() {
         ) : null}
 
         {isCustomer && ["open", "accepted"].includes(job.status) ? (
-          <Button testID="cancel-job-button" title={job.status === "accepted" ? "Cancel job & refund" : "Cancel job"} variant="ghost" loading={busy === "cancel"} onPress={() => run("cancel", post("cancel"), "Job cancelled")} />
+          <Button
+            testID="cancel-job-button"
+            title={job.status === "accepted" ? "Cancel job (cancellation fee applies)" : "Cancel job & release hold"}
+            variant="ghost"
+            loading={busy === "cancel"}
+            onPress={() => run("cancel", post("cancel"), job.status === "accepted" ? "Job cancelled (partial refund issued)" : "Job cancelled & hold released")}
+          />
         ) : null}
       </KeyboardAwareScrollView>
 

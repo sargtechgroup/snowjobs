@@ -14,7 +14,7 @@ import { font, radius, space } from "@/src/fonts";
 import { usesNativeTabs } from "@/src/navigation";
 import { makeStyles, useTheme } from "@/src/theme";
 
-type Service = "snow" | "lawn" | "yard" | "junk";
+type Service = "snow" | "lawn" | "yard" | "junk" | "pressure_wash" | "gutter" | "pet_waste";
 type Estimate = { lines: { label: string; amount: number }[]; total: number; contractor_share: number; platform_fee: number; surge: number | null; loyalty?: { ready: boolean; jobs_to_go: number; pct: number }; discount_kind?: "loyalty" | "referral" | "welcome" };
 
 const SERVICES: { key: Service; label: string; icon: string }[] = [
@@ -22,6 +22,9 @@ const SERVICES: { key: Service; label: string; icon: string }[] = [
   { key: "lawn", label: "Lawn", icon: "leaf" },
   { key: "yard", label: "Yard", icon: "flower" },
   { key: "junk", label: "Junk", icon: "trash" },
+  { key: "pressure_wash", label: "Pressure Wash", icon: "water" },
+  { key: "gutter", label: "Gutters", icon: "rainy" },
+  { key: "pet_waste", label: "Dog Poop", icon: "paw" },
 ];
 const CONDITIONS: { key: string; label: string; services: Service[] }[] = [
   { key: "ice", label: "Ice", services: ["snow"] },
@@ -34,6 +37,14 @@ const CONDITIONS: { key: string; label: string; services: Service[] }[] = [
   { key: "heavy_items", label: "Heavy items", services: ["junk"] },
   { key: "stairs", label: "Stairs / basement", services: ["junk"] },
   { key: "dump_fee", label: "Dump / disposal fee", services: ["junk"] },
+  { key: "oil_stains", label: "Oil / rust stains", services: ["pressure_wash"] },
+  { key: "moss_algae", label: "Moss / algae", services: ["pressure_wash"] },
+  { key: "two_story", label: "2+ story height", services: ["pressure_wash", "gutter"] },
+  { key: "heavy_debris", label: "Heavy clog", services: ["gutter"] },
+  { key: "gutter_guards", label: "Gutter guards", services: ["gutter"] },
+  { key: "multi_dog", label: "2+ dogs", services: ["pet_waste"] },
+  { key: "tall_grass", label: "Tall grass", services: ["pet_waste"] },
+  { key: "sanitizing", label: "Deodorize / sanitize", services: ["pet_waste"] },
 ];
 const PRESETS = [500, 1000, 2500, 5000];
 
@@ -190,7 +201,9 @@ export default function PostScreen() {
               </Text>
             ) : null}
             {est.surge ? <Text style={[styles.hint, { color: colors.onSurface }]} testID="surge-notice">Storm surge is on: snow jobs cost ×{est.surge} right now because of heavy snow. It ends automatically.</Text> : null}
-            <Text style={styles.hint}>Your card is charged only when a contractor accepts the job. Cancel before work starts for a full refund.</Text>
+            <Text style={styles.hint}>
+              A temporary authorization hold is placed on your card when you post and is captured once a contractor accepts. Cancelling before acceptance is free; cancelling after acceptance incurs a cancellation fee.
+            </Text>
           </View>
         ) : null}
       </KeyboardAwareScrollView>

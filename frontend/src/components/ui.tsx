@@ -115,7 +115,15 @@ const chip = StyleSheet.create({
   text: { fontFamily: font.semibold, fontSize: 12 },
 });
 
-export const SERVICE_ICON: Record<string, string> = { snow: "snow", lawn: "leaf", yard: "flower", junk: "trash" };
+export const SERVICE_ICON: Record<string, string> = {
+  snow: "snow",
+  lawn: "leaf",
+  yard: "flower",
+  junk: "trash",
+  pressure_wash: "water",
+  gutter: "rainy",
+  pet_waste: "paw",
+};
 
 export function ServiceIcon({ service, size = 44 }: { service: string; size?: number }) {
   const { colors } = useTheme();

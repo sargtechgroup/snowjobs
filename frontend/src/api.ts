@@ -63,6 +63,8 @@ export const EQUIPMENT_OPTIONS: { key: string; label: string; icon: string; note
   { key: "leaf_blower", label: "Leaf Blower", icon: "flash-outline" },
   { key: "chainsaw", label: "Chainsaw / Hedge Trimmer", icon: "construct-outline" },
   { key: "dolly", label: "Heavy-Duty Dolly", icon: "cube-outline" },
+  { key: "pressure_washer", label: "Pressure Washer", icon: "water-outline" },
+  { key: "ladder", label: "Extension Ladder", icon: "reorder-four-outline" },
 ];
 
 export type Role = "customer" | "contractor";
@@ -96,13 +98,21 @@ export type Job = {
   customer_name: string;
   contractor_id: string | null;
   contractor_name: string | null;
-  service: "snow" | "lawn" | "yard" | "junk";
+  service: "snow" | "lawn" | "yard" | "junk" | "pressure_wash" | "gutter" | "pet_waste";
   service_label: string;
   sqft: number;
   conditions: string[];
   address: string;
   notes: string;
   scheduled_for: string;
+  scheduled_arrival?: string | null;
+  hold_status?: string | null;
+  cancellation_fee?: number | null;
+  contractor_location?: { lat: number; lng: number; at: string } | null;
+  client_location?: { lat: number; lng: number; at: string } | null;
+  eta_minutes?: number | null;
+  eta_distance_km?: number | null;
+  eta_distance_mi?: number | null;
   estimate: { lines: { label: string; amount: number }[]; total: number; contractor_share: number; platform_fee: number; loyalty_discount?: number; discount_kind?: string; loyalty?: { pct: number } };
   price: number;
   proposed_price: number | null;

@@ -771,10 +771,15 @@ DEFAULT_SERVICES = {
     "lawn": {"label": "Lawn Mowing", "rate": 0.012, "minimum": 40},
     "yard": {"label": "Yard Maintenance", "rate": 0.04, "minimum": 60},
     "junk": {"label": "Junk Removal", "rate": 0.12, "minimum": 85},
+    "pressure_wash": {"label": "Pressure Washing", "rate": 0.18, "minimum": 95},
+    "gutter": {"label": "Gutter Cleaning & Removal", "rate": 0.15, "minimum": 90},
+    "pet_waste": {"label": "Yard Dog Poop Clean Up", "rate": 0.02, "minimum": 35},
 }
+DEFAULT_CANCELLATION_FEE_PCT = 0.25
 EQUIPMENT_KEYS = (
     "truck", "trailer", "snow_blower", "snow_shovel", "plow",
     "lawn_mower", "trimmer", "leaf_blower", "chainsaw", "dolly",
+    "pressure_washer", "ladder",
 )
 CONDITIONS = {
     "ice": {"label": "Ice", "pct": 0.25, "services": ["snow"]},
@@ -787,6 +792,14 @@ CONDITIONS = {
     "heavy_items": {"label": "Heavy items (appliances / furniture)", "pct": 0.25, "services": ["junk"]},
     "stairs": {"label": "Stairs / basement carry", "pct": 0.20, "services": ["junk"]},
     "dump_fee": {"label": "Dump / disposal fee", "pct": 0.30, "services": ["junk"]},
+    "oil_stains": {"label": "Heavy oil / rust stains", "pct": 0.25, "services": ["pressure_wash"]},
+    "moss_algae": {"label": "Moss / algae buildup", "pct": 0.20, "services": ["pressure_wash"]},
+    "two_story": {"label": "2+ story height", "pct": 0.30, "services": ["pressure_wash", "gutter"]},
+    "heavy_debris": {"label": "Clogged / heavy gutter debris", "pct": 0.25, "services": ["gutter"]},
+    "gutter_guards": {"label": "Gutter guard removal / reinstall", "pct": 0.20, "services": ["gutter"]},
+    "multi_dog": {"label": "Multiple dogs (2+)", "pct": 0.30, "services": ["pet_waste"]},
+    "tall_grass": {"label": "Tall grass / hidden waste", "pct": 0.20, "services": ["pet_waste"]},
+    "sanitizing": {"label": "Yard deodorizing / sanitizing", "pct": 0.25, "services": ["pet_waste"]},
 }
 
 
@@ -817,6 +830,7 @@ async def get_pricing() -> dict:
                 for k, v in DEFAULT_SERVICES.items()}
     conditions = {k: {**v, "pct": saved_c.get(k, v["pct"])} for k, v in CONDITIONS.items()}
     return {"services": services, "conditions": conditions, "updated_at": doc.get("updated_at"),
+            "cancellation_fee_pct": float(doc.get("cancellation_fee_pct", DEFAULT_CANCELLATION_FEE_PCT)),
             "surge": surge_now(await db.settings.find_one({"key": "surge"}, {"_id": 0}))}
 
 
@@ -1029,6 +1043,70 @@ async def card_for(user: dict) -> tuple[str, str]:
     raise HTTPException(402, "Add a payment method first")
 
 
+async def hold_card(job: dict, amount_cents: int) -> Optional[str]:
+    """Place a manual-capture authorization hold on the client's saved card when submitting a job."""
+    customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
+    cust, pm = await card_for(customer)
+    stripe_ready()
+    try:
+        pi = await run_in_threadpool(lambda: stripe.PaymentIntent.create(
+            amount=amount_cents, currency="usd", customer=cust, payment_method=pm,
+            off_session=True, confirm=True, capture_method="manual",
+            transfer_group=job["id"], description=f"{job['service_label']} – {job['address']} (hold)",
+            metadata={"job_id": job["id"], "user_id": job["customer_id"], "kind": "hold"}))
+    except stripe.StripeError as e:
+        logger.warning("hold for job %s failed: %s", job["id"], e)
+        raise HTTPException(402, "Could not place authorization hold on your card. Please check your payment method.")
+    if pi.status not in ("requires_capture", "succeeded"):
+        raise HTTPException(402, "Could not place authorization hold on your card.")
+    await db.payment_transactions.insert_one({
+        "session_id": pi.id, "stripe_payment_intent_id": pi.id, "user_id": job["customer_id"], "job_id": job["id"],
+        "amount_cents": amount_cents, "currency": "usd", "kind": "hold", "status": "authorized", "payment_status": "held",
+        "created_at": now(), "updated_at": now()})
+    return pi.id
+
+
+async def capture_hold(job: dict) -> Optional[str]:
+    """Capture an existing authorization hold when a contractor accepts the job."""
+    hold_id = job.get("payment_hold_intent_id")
+    if not hold_id:
+        return None
+    stripe_ready()
+    try:
+        pi = await run_in_threadpool(lambda: stripe.PaymentIntent.capture(hold_id))
+    except stripe.StripeError as e:
+        logger.warning("capture hold %s failed (falling back to fresh charge): %s", hold_id, e)
+        return None
+    amt = int(getattr(pi, "amount_received", None) or job.get("hold_amount_cents") or cents(job["price"]))
+    await db.payment_transactions.update_one(
+        {"stripe_payment_intent_id": hold_id},
+        {"$set": {"kind": "job accepted", "status": "completed", "payment_status": "paid", "updated_at": now()}},
+    )
+    await db.jobs.update_one(
+        {"id": job["id"]},
+        {"$set": {"hold_status": "captured"}, "$push": {"payment_intents": {"id": hold_id, "amount_cents": amt}}},
+    )
+    return hold_id
+
+
+async def release_hold(job: dict) -> bool:
+    """Release an uncaptured authorization hold (e.g., job cancelled before a contractor accepted)."""
+    hold_id = job.get("payment_hold_intent_id")
+    if not hold_id or job.get("hold_status") != "authorized":
+        return False
+    stripe_ready()
+    try:
+        await run_in_threadpool(lambda: stripe.PaymentIntent.cancel(hold_id))
+    except stripe.StripeError as e:
+        logger.warning("release hold %s failed: %s", hold_id, e)
+        return False
+    await db.payment_transactions.update_one(
+        {"stripe_payment_intent_id": hold_id},
+        {"$set": {"status": "cancelled", "payment_status": "released", "updated_at": now()}},
+    )
+    return True
+
+
 async def charge(job: dict, amount_cents: int, what: str) -> str:
     customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
     cust, pm = await card_for(customer)
@@ -1172,6 +1250,13 @@ async def create_job(body: JobIn, user=Depends(current_user)):
     services = pricing["services"]
     est = await with_loyalty(estimate(pricing, body.service, body.sqft, body.conditions), user["id"])
     job = new_job(user, body.model_dump(), est, services, await geocode(body.address))
+    # Place a card authorization hold when submitting the job (captured when a contractor accepts).
+    hold_id = await hold_card(job, cents(job["price"]))
+    job.update({
+        "payment_hold_intent_id": hold_id,
+        "hold_amount_cents": cents(job["price"]),
+        "hold_status": "authorized",
+    })
     favs = await db.users.find({"user_id": {"$in": user.get("favorite_contractors") or []}, "vetting_status": "approved"},
                                {"_id": 0, "user_id": 1}).to_list(100)
     if favs:  # favourites get first pick for 24 hours
@@ -1514,16 +1599,23 @@ async def transition(job_id: str, expect: dict, changes: dict, status: Optional[
     return await get_job(job_id)
 
 
-async def assign_job(job_id: str, contractor: dict) -> dict:
+async def assign_job(job_id: str, contractor: dict, scheduled_arrival: Optional[str] = None) -> dict:
     job = await get_job(job_id)
     if job["customer_id"] == contractor["user_id"]:
         raise HTTPException(400, "A contractor can't take their own job")
-    # Claim the job first so two contractors can't both trigger a charge, then charge the client's saved card.
-    job = await transition(job_id, {"status": "open"}, {
+    # Claim the job first so two contractors can't both trigger a charge, then capture hold or charge saved card.
+    claim_changes = {
         "contractor_id": contractor["user_id"], "contractor_name": contractor.get("name"),
-        "contractor_rating": contractor.get("rating", 5.0)}, "accepted")
+        "contractor_rating": contractor.get("rating", 5.0),
+    }
+    if scheduled_arrival and scheduled_arrival.strip():
+        claim_changes["scheduled_arrival"] = scheduled_arrival.strip()
+        claim_changes["scheduled_arrival_set_at"] = now().isoformat()
+    job = await transition(job_id, {"status": "open"}, claim_changes, "accepted")
     try:
-        await charge(job, cents(job["price"]), "job accepted")
+        captured = await capture_hold(job)
+        if not captured:
+            await charge(job, cents(job["price"]), "job accepted")
     except HTTPException:
         await db.jobs.update_one({"id": job_id}, {
             "$set": {"status": "open", "contractor_id": None, "contractor_name": None, "updated_at": now().isoformat()},
@@ -1532,8 +1624,12 @@ async def assign_job(job_id: str, contractor: dict) -> dict:
     return await transition(job_id, {}, {"paid_at": now().isoformat()})
 
 
+class AcceptIn(BaseModel):
+    scheduled_arrival: Optional[str] = Field(None, max_length=80)
+
+
 @api.post("/jobs/{job_id}/accept")
-async def accept_job(job_id: str, user=Depends(current_user)):
+async def accept_job(job_id: str, body: Optional[AcceptIn] = None, user=Depends(current_user)):
     require_contractor(user)
     job = await get_job(job_id)
     if job.get("service") == "junk" and "truck" not in (user.get("equipment") or []):
@@ -1541,7 +1637,70 @@ async def accept_job(job_id: str, user=Depends(current_user)):
     reserved = await db.jobs.find_one({"id": job_id, **not_reserved_for_others(user["id"])}, {"_id": 0, "id": 1})
     if not reserved:
         raise HTTPException(409, "This job is reserved for another contractor right now")
-    return await assign_job(job_id, user)
+    return await assign_job(job_id, user, scheduled_arrival=(body.scheduled_arrival if body else None))
+
+
+class ScheduleIn(BaseModel):
+    scheduled_arrival: str = Field(min_length=2, max_length=80)
+
+
+@api.post("/jobs/{job_id}/schedule")
+async def update_schedule(job_id: str, body: ScheduleIn, user=Depends(current_user)):
+    """Contractor sets or updates the confirmed arrival schedule after accepting a job."""
+    job = await get_job(job_id)
+    assigned(job, user)
+    if job["status"] not in ("accepted", "in_progress"):
+        raise HTTPException(400, "Schedule can only be updated for active jobs")
+    return await transition(job_id, {}, {
+        "scheduled_arrival": body.scheduled_arrival.strip(),
+        "scheduled_arrival_set_at": now().isoformat(),
+    })
+
+
+class LocationIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
+def _haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    import math
+    r = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlng = math.radians(lng2 - lng1)
+    a = math.sin(dlat / 2) ** 2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlng / 2) ** 2
+    return r * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+@api.post("/jobs/{job_id}/location")
+async def update_job_location(job_id: str, body: LocationIn, user=Depends(current_user)):
+    """Share live contractor or client GPS coordinates for real-time distance & ETA."""
+    job = await get_job(job_id)
+    is_client = job["customer_id"] == user["id"]
+    is_pro = job.get("contractor_id") == user["id"]
+    if not (is_client or is_pro):
+        raise HTTPException(404, "Job not found")
+    loc_doc = {"lat": round(body.lat, 6), "lng": round(body.lng, 6), "at": now().isoformat()}
+    changes: dict = {}
+    if is_pro:
+        changes["contractor_location"] = loc_doc
+        target = job.get("client_location") or ({"lat": job["lat"], "lng": job["lng"]} if job.get("lat") is not None and job.get("lng") is not None else None)
+        if target:
+            km = round2(_haversine_km(body.lat, body.lng, target["lat"], target["lng"]))
+            changes["eta_distance_km"] = km
+            changes["eta_distance_mi"] = round2(km * 0.621371)
+            changes["eta_minutes"] = max(2, int(round((km / 35.0) * 60)))
+    else:
+        changes["client_location"] = loc_doc
+        if job.get("lat") is None or job.get("lng") is None:
+            changes["lat"] = round(body.lat, 6)
+            changes["lng"] = round(body.lng, 6)
+        pro_loc = job.get("contractor_location")
+        if pro_loc:
+            km = round2(_haversine_km(pro_loc["lat"], pro_loc["lng"], body.lat, body.lng))
+            changes["eta_distance_km"] = km
+            changes["eta_distance_mi"] = round2(km * 0.621371)
+            changes["eta_minutes"] = max(2, int(round((km / 35.0) * 60)))
+    return await transition(job_id, {}, changes)
 
 
 async def refresh_client_rating(customer_id: str) -> None:
@@ -1610,16 +1769,69 @@ async def cancel_job(job_id: str, user=Depends(current_user)):
     job = await get_job(job_id)
     if job["customer_id"] != user["id"]:
         raise HTTPException(404, "Job not found")
+    was_accepted = job["status"] == "accepted"
     job = await transition(job_id, {"status": {"$in": ["open", "accepted"]}}, {}, "cancelled")
+
+    # Open job (not yet accepted): release card hold with $0 fee.
+    if not was_accepted:
+        released = await release_hold(job)
+        changes = {"cancellation_fee": 0.0, "cancellation_fee_pct": 0.0}
+        if released:
+            changes["hold_status"] = "released"
+            changes["refund_status"] = "released"
+        return await transition(job_id, {}, changes)
+
+    # Accepted job: apply 25% cancellation fee (or admin-configured default) and refund the remainder.
+    pricing = await get_pricing()
+    fee_pct = float(pricing.get("cancellation_fee_pct", DEFAULT_CANCELLATION_FEE_PCT))
+    fee_dollars = round2(job["price"] * fee_pct)
+    refund_dollars = round2(max(0.0, job["price"] - fee_dollars))
+    changes = {
+        "cancellation_fee": fee_dollars,
+        "cancellation_fee_pct": fee_pct,
+        "refunded_amount": refund_dollars,
+    }
     if job.get("payment_intents"):
         try:
-            await refund(job)
-            state = "refunded"
+            if cents(refund_dollars) > 0:
+                await refund(job, amount_cents=cents(refund_dollars))
+            changes["refund_status"] = "refunded" if fee_dollars == 0 else "partial_refund"
         except stripe.StripeError as e:
             logger.error("refund for job %s failed: %s", job_id, e)
-            state = "failed"
-        job = await transition(job_id, {}, {"refund_status": state})
-    return job
+            changes["refund_status"] = "failed"
+    return await transition(job_id, {}, changes)
+
+
+class CancelFeeOverrideIn(BaseModel):
+    fee_amount: float = Field(ge=0, le=100000)
+    note: str = Field("", max_length=200)
+
+
+@api.post("/owner/jobs/{job_id}/cancel-fee")
+async def owner_override_cancel_fee(job_id: str, body: CancelFeeOverrideIn, user=Depends(current_user)):
+    """Admin override for a job's cancellation fee (e.g. waive to $0 or set custom amount)."""
+    require_owner(user)
+    job = await get_job(job_id)
+    new_fee = round2(min(body.fee_amount, float(job.get("price") or 0)))
+    old_fee = round2(float(job.get("cancellation_fee") or 0))
+    old_refunded = round2(float(job.get("refunded_amount") or 0))
+    target_refund = round2(max(0.0, float(job.get("price") or 0) - new_fee))
+    extra_refund = round2(max(0.0, target_refund - old_refunded))
+    changes: dict = {
+        "cancellation_fee": new_fee,
+        "cancellation_fee_override_by": user["id"],
+        "cancellation_fee_override_note": body.note.strip(),
+        "cancellation_fee_override_at": now().isoformat(),
+        "refunded_amount": target_refund,
+    }
+    if extra_refund > 0 and job.get("payment_intents"):
+        try:
+            await refund(job, amount_cents=cents(extra_refund))
+            changes["refund_status"] = "refunded" if new_fee == 0 else "partial_refund"
+        except stripe.StripeError as e:
+            logger.error("override refund for job %s failed: %s", job_id, e)
+            changes["refund_status"] = "failed"
+    return await transition(job_id, {}, changes)
 
 
 class AdjustIn(BaseModel):
@@ -2442,8 +2654,9 @@ class RateIn(BaseModel):
 
 
 class PricingIn(BaseModel):
-    services: dict[Literal["snow", "lawn", "yard", "junk"], RateIn]
+    services: dict[Literal["snow", "lawn", "yard", "junk", "pressure_wash", "gutter", "pet_waste"], RateIn]
     conditions: dict[str, float] = {}  # condition key -> surcharge as a fraction (0.25 = +25%)
+    cancellation_fee_pct: Optional[float] = Field(None, ge=0, le=1)
 
 
 class SurgeIn(BaseModel):
@@ -2469,10 +2682,14 @@ async def set_pricing(body: PricingIn, user=Depends(current_user)):
     bad = [k for k, v in body.conditions.items() if k not in CONDITIONS or not 0 <= v <= 2]
     if bad:
         raise HTTPException(400, "Condition surcharges must be between 0% and 200%")
-    await db.settings.update_one({"key": "pricing"}, {"$set": {
+    upd_doc = {
         "key": "pricing", "services": {k: v.model_dump() for k, v in body.services.items()},
         **{f"conditions.{k}": round(v, 4) for k, v in body.conditions.items()},
-        "updated_at": now().isoformat(), "updated_by": user["id"]}}, upsert=True)
+        "updated_at": now().isoformat(), "updated_by": user["id"],
+    }
+    if body.cancellation_fee_pct is not None:
+        upd_doc["cancellation_fee_pct"] = round(body.cancellation_fee_pct, 4)
+    await db.settings.update_one({"key": "pricing"}, {"$set": upd_doc}, upsert=True)
     return await get_pricing()
 
 

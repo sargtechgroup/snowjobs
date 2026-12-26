@@ -14,7 +14,7 @@ export const TERMS_SECTIONS: TermsSection[] = [
     items: [
       "Accurate Job Details: When posting a snow removal, lawn care, or yard work job, you must provide an accurate service address, approximate area (sq ft), property conditions, and clear access instructions.",
       "Property Access & Safety: You are responsible for ensuring the contractor has safe, lawful access to the work area (including unlocked gates, cleared vehicles or obstacles, and pets kept indoors).",
-      "Payment Authorization: A valid payment card on file is required to post a job. Your card is charged when an approved contractor accepts your job, at the upfront agreed price shown before posting.",
+      "Payment Authorization & Hold: A valid payment card on file is required to post a job. An authorization hold for the estimated total is placed on your card when you submit a job and is captured when an approved contractor accepts it.",
       "Optional Post-Job Tips: Tips are never applied to the initial job payment. After a job is completed, you may optionally add a tip as a separate charge to your card on file. Your contractor receives 100% of every tip.",
       "Photo Verification & Review: Contractors upload before and after photos for every job. You may review the completed work and photos, leave a rating, or open a dispute if work was not completed as described.",
       "Respectful Conduct: Harassment, unsafe working conditions, or attempts to circumvent platform payments with a contractor met through YardHero may result in posting suspension or account termination.",
@@ -47,8 +47,8 @@ export const TERMS_SECTIONS: TermsSection[] = [
     id: "refunds-promos",
     title: "4. Refunds & Promos",
     items: [
-      "Cancellations Before Acceptance: Clients may cancel an open job at no charge before a contractor accepts it.",
-      "Cancellations After Acceptance & Disputes: Once a contractor has accepted a job and your card has been charged, cancellations or quality concerns are handled through our dispute review process. Our team reviews before/after photos, job notes, and chat history to issue a full refund, partial refund, or release payout fairly.",
+      "Cancellations Before Acceptance: Clients may cancel an open job at no charge before a contractor accepts it, and the card authorization hold is released in full.",
+      "Cancellations After Acceptance (Cancellation Fee): If a client cancels after a contractor has accepted the job, a cancellation fee applies to compensate for reserved time and dispatch (subject to platform admin review or waiver in exceptional circumstances), and the remaining balance is refunded to the original card.",
       "Refund Processing: Approved refunds are returned to the original payment method. Processing times depend on your card issuer (typically 5–10 business days).",
       "Loyalty & Referral Promos: Loyalty discounts, welcome offers, and neighbour referral credits apply automatically to eligible jobs as displayed at checkout. Cancelled or refunded jobs do not count toward loyalty milestones.",
       "Promo Restrictions: Promotional discounts have no cash value, are non-transferable, cannot be combined unless explicitly stated, and may be modified, expired, or revoked if fraud, self-referral, or duplicate-account abuse is detected.",

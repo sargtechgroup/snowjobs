@@ -5,7 +5,7 @@ import { mapHtml, Pin } from "@/src/components/mapHtml";
 import { radius } from "@/src/fonts";
 import { useTheme } from "@/src/theme";
 
-export function JobsMap({ pins, onSelect, height = 240 }: { pins: Pin[]; onSelect: (id: string) => void; height?: number }) {
+export function JobsMap({ pins, onSelect, height = 240, fullScreen = false }: { pins: Pin[]; onSelect: (id: string) => void; height?: number; fullScreen?: boolean }) {
   const { colors } = useTheme();
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
@@ -18,7 +18,14 @@ export function JobsMap({ pins, onSelect, height = 240 }: { pins: Pin[]; onSelec
     return () => window.removeEventListener("message", onMsg);
   }, [onSelect]);
   return (
-    <View testID="jobs-map" style={{ height, borderRadius: radius.lg, overflow: "hidden", borderWidth: 1, borderColor: colors.border }}>
+    <View
+      testID="jobs-map"
+      style={
+        fullScreen
+          ? { flex: 1, overflow: "hidden" }
+          : { height, borderRadius: radius.lg, overflow: "hidden", borderWidth: 1, borderColor: colors.border }
+      }
+    >
       {React.createElement("iframe", { srcDoc: mapHtml(pins), title: "Jobs map", style: { border: 0, width: "100%", height: "100%" } })}
     </View>
   );

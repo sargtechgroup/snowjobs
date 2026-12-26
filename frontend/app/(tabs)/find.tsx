@@ -1,26 +1,37 @@
 import Ionicons from "@react-native-vector-icons/ionicons";
 import { useFocusEffect, useRouter } from "expo-router";
-import React, { useCallback, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from "react-native";
+import React, { useCallback, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Animated,
+  Dimensions,
+  FlatList,
+  PanResponder,
+  Pressable,
+  RefreshControl,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api, Job, money } from "@/src/api";
 import { useAuth } from "@/src/auth";
-import { JobsMap } from "@/src/components/JobsMap";
-import { Coords, milesBetween, NearbyToggle } from "@/src/components/Nearby";
-import { VettingForm } from "@/src/components/VettingForm";
 import { ChipRow } from "@/src/components/Chips";
 import { Header } from "@/src/components/Header";
 import { JobCard } from "@/src/components/JobCard";
+import { JobsMap } from "@/src/components/JobsMap";
+import { Coords, milesBetween, NearbyToggle } from "@/src/components/Nearby";
 import { Button, Centered, EmptyState, useToast } from "@/src/components/ui";
-import { font, space } from "@/src/fonts";
+import { VettingForm } from "@/src/components/VettingForm";
+import { font, radius, space } from "@/src/fonts";
 import { usesNativeTabs } from "@/src/navigation";
 import { useSubscription } from "@/src/revenuecat";
 import { useTheme } from "@/src/theme";
 
 const EARLY_MS = 30 * 60 * 1000;
 
-type F = "" | "snow" | "lawn" | "yard" | "junk";
+type F = "" | "snow" | "lawn" | "yard" | "junk" | "pressure_wash" | "gutter" | "pet_waste";
+type Snap = "peek" | "half" | "full";
 
 export default function FindScreen() {
   const { colors } = useTheme();
@@ -37,6 +48,58 @@ export default function FindScreen() {
   const [cutoff, setCutoff] = useState("");
   const [surge, setSurge] = useState<{ multiplier: number; until: string } | null>(null);
   const [accepting, setAccepting] = useState<string | null>(null);
+  const [coords, setCoords] = useState<Coords | null>(null);
+
+  const winH = Dimensions.get("window").height;
+  const snaps = useMemo(
+    () => ({
+      peek: Math.max(150, Math.round(winH * 0.22)),
+      half: Math.round(winH * 0.48),
+      full: Math.round(winH * 0.80),
+    }),
+    [winH],
+  );
+  const [snap, setSnap] = useState<Snap>("half");
+  const sheetH = useRef(new Animated.Value(snaps.half)).current;
+  const dragStartH = useRef(snaps.half);
+
+  const animateTo = useCallback(
+    (next: Snap) => {
+      setSnap(next);
+      Animated.spring(sheetH, { toValue: snaps[next], useNativeDriver: false, bounciness: 4 }).start();
+    },
+    [sheetH, snaps],
+  );
+
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dy) > 8,
+        onPanResponderGrant: () => {
+          sheetH.stopAnimation((val) => {
+            dragStartH.current = val;
+          });
+        },
+        onPanResponderMove: (_, g) => {
+          const next = Math.max(snaps.peek, Math.min(snaps.full, dragStartH.current - g.dy));
+          sheetH.setValue(next);
+        },
+        onPanResponderRelease: (_, g) => {
+          const cur = dragStartH.current - g.dy;
+          if (g.vy < -0.5) return animateTo(cur > snaps.half ? "full" : "half");
+          if (g.vy > 0.5) return animateTo(cur < snaps.half ? "peek" : "half");
+          const dPeek = Math.abs(cur - snaps.peek);
+          const dHalf = Math.abs(cur - snaps.half);
+          const dFull = Math.abs(cur - snaps.full);
+          if (dFull <= dHalf && dFull <= dPeek) animateTo("full");
+          else if (dPeek <= dHalf) animateTo("peek");
+          else animateTo("half");
+        },
+      }),
+    [animateTo, sheetH, snaps],
+  );
+
+  const cycleSnap = () => animateTo(snap === "peek" ? "half" : snap === "half" ? "full" : "peek");
 
   const load = useCallback(async (f: F) => {
     try {
@@ -49,11 +112,13 @@ export default function FindScreen() {
     }
   }, []);
 
-  useFocusEffect(useCallback(() => {
-    if (approved) load(filter);
-    else refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [load, filter, approved]));
+  useFocusEffect(
+    useCallback(() => {
+      if (approved) load(filter);
+      else refresh();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [load, filter, approved]),
+  );
 
   const openJob = useCallback((id: string) => router.push(`/job/${id}`), [router]);
 
@@ -61,7 +126,7 @@ export default function FindScreen() {
     setAccepting(id);
     try {
       await api(`/jobs/${id}/accept`, { method: "POST" });
-      toast("Gig accepted! Find it in Jobs.", "success");
+      toast("Gig accepted! Set arrival schedule in Jobs.", "success");
       load(filter);
     } catch (e: any) {
       toast(e.message, "error");
@@ -71,14 +136,20 @@ export default function FindScreen() {
     }
   };
 
-  const [coords, setCoords] = useState<Coords | null>(null);
   const dist = (j: Job) => (coords && j.lat != null && j.lng != null ? milesBetween(coords, { lat: j.lat, lng: j.lng }) : undefined);
-  // YardHero Plus: members see gigs as soon as they're posted; everyone else 30 minutes later.
   const early = isSubscribed ? [] : (jobs ?? []).filter((j) => !!cutoff && j.created_at > cutoff && !j.offered_to?.includes(user?.user_id ?? ""));
   const visible = (jobs ?? []).filter((j) => !early.includes(j));
   const sorted = coords ? [...visible].sort((a, b) => (dist(a) ?? Infinity) - (dist(b) ?? Infinity)) : visible;
 
-  const pins = visible.filter((j) => j.lat != null && j.lng != null).map((j) => ({ id: j.id, lat: j.lat as number, lng: j.lng as number, label: `${j.service_label} · ${money(j.contractor_share)} payout` }));
+  const pins = visible
+    .filter((j) => j.lat != null && j.lng != null)
+    .map((j) => ({ id: j.id, lat: j.lat as number, lng: j.lng as number, label: `${j.service_label} · ${money(j.contractor_share)} payout` }));
+  const mapPins = pins.length
+    ? pins
+    : coords
+      ? [{ id: "", lat: coords.lat, lng: coords.lng, label: "Your location" }]
+      : [{ id: "", lat: 43.6532, lng: -79.3832, label: "Open gigs map" }];
+
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
 
   if (user?.vetting_status !== "approved") {
@@ -92,61 +163,158 @@ export default function FindScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface }} testID="find-screen">
-      <Header title="Find gigs" subtitle="Open jobs near you">
+      {/* Full-screen background map */}
+      <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
+        <JobsMap pins={mapPins} onSelect={(id) => id && openJob(id)} fullScreen />
+      </View>
+
+      {/* Floating top overlay: title + service filters */}
+      <View
+        style={{
+          position: "absolute",
+          top: 0,
+          left: 0,
+          right: 0,
+          paddingTop: insets.top + space.sm,
+          paddingHorizontal: space.md,
+          paddingBottom: space.sm,
+          backgroundColor: "rgba(247, 247, 245, 0.94)",
+          borderBottomWidth: 1,
+          borderBottomColor: colors.border,
+          gap: space.xs,
+          zIndex: 10,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <Text style={{ fontFamily: font.extrabold, fontSize: 18, color: colors.onSurface }}>
+            Find gigs · {sorted.length} open
+          </Text>
+          <Pressable
+            onPress={() => load(filter)}
+            style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, backgroundColor: colors.brandTertiary }}
+          >
+            <Ionicons name="refresh" size={16} color={colors.brandPrimary} />
+          </Pressable>
+        </View>
         <ChipRow
           testPrefix="find-filter"
           value={filter}
           onChange={setFilter}
-          items={[{ key: "", label: "All" }, { key: "snow", label: "Snow" }, { key: "lawn", label: "Lawn" }, { key: "yard", label: "Yard" }, { key: "junk", label: "Junk" }]}
+          items={[
+            { key: "", label: "All" },
+            { key: "snow", label: "Snow" },
+            { key: "lawn", label: "Lawn" },
+            { key: "yard", label: "Yard" },
+            { key: "junk", label: "Junk" },
+            { key: "pressure_wash", label: "Pressure Wash" },
+            { key: "gutter", label: "Gutters" },
+            { key: "pet_waste", label: "Dog Poop" },
+          ]}
         />
-      </Header>
-      {jobs === null && !error ? (
-        <Centered><ActivityIndicator color={colors.brandPrimary} /></Centered>
-      ) : error ? (
-        <Centered testID="find-error">
-          <Text style={{ fontFamily: font.medium, color: colors.onSurface }}>{error}</Text>
-          <Button testID="find-retry-button" title="Retry" onPress={() => load(filter)} />
-        </Centered>
-      ) : (
-        <FlatList
-          data={sorted}
-          keyExtractor={(j) => j.id}
-          contentContainerStyle={{ padding: space.lg, gap: space.md, paddingBottom: bottomChrome + space.xl, flexGrow: 1 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(filter); setRefreshing(false); }} tintColor={colors.brandPrimary} />}
-          renderItem={({ item, index }) => (
-            <JobCard
-              job={item}
-              index={index}
-              showPayout
-              distance={dist(item)}
-              footer={
-                <Button testID={`accept-job-${item.id}`} title="Accept gig" icon="checkmark" loading={accepting === item.id} onPress={() => accept(item.id)} />
-              }
-            />
-          )}
-          ListHeaderComponent={
-            <View style={{ gap: space.md }}>
-              {pins.length ? <JobsMap pins={pins} onSelect={openJob} /> : null}
-              {surge ? (
-                <View testID="surge-banner" style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, padding: space.md, borderRadius: 12, backgroundColor: colors.warning }}>
-                  <Ionicons name="thunderstorm" size={20} color={colors.onWarning} />
-                  <Text style={{ flex: 1, fontFamily: font.bold, fontSize: 13, lineHeight: 18, color: colors.onWarning }}>
-                    Storm surge ×{surge.multiplier} is on until {new Date(surge.until).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}. New snow gigs pay more right now.
-                  </Text>
-                </View>
-              ) : null}
-              {early.length ? (
-                <Pressable testID="early-access-banner" onPress={() => router.push("/paywall")} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48, padding: space.md, borderRadius: 12, backgroundColor: colors.brandSecondary }}>
-                  <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 13, color: colors.onBrandSecondary }}>{early.length} new gig{early.length > 1 ? "s" : ""} just posted. Plus members see them now; you&apos;ll see them within 30 minutes.</Text>
-                  <Text style={{ fontFamily: font.bold, fontSize: 13, color: colors.brandPrimary }}>Get Plus</Text>
-                </Pressable>
-              ) : null}
-              {jobs?.length ? <NearbyToggle coords={coords} onCoords={setCoords} /> : null}
+      </View>
+
+      {/* Uber-style draggable slide-up jobs sheet */}
+      <Animated.View
+        testID="jobs-slide-sheet"
+        style={{
+          position: "absolute",
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: sheetH,
+          backgroundColor: colors.surface,
+          borderTopLeftRadius: 22,
+          borderTopRightRadius: 22,
+          borderTopWidth: 1,
+          borderColor: colors.border,
+          shadowColor: "#000",
+          shadowOpacity: 0.16,
+          shadowRadius: 12,
+          shadowOffset: { width: 0, height: -4 },
+          elevation: 12,
+          zIndex: 20,
+        }}
+      >
+        {/* Drag handle bar */}
+        <View {...pan.panHandlers} style={{ alignItems: "center", paddingTop: 10, paddingBottom: 8 }}>
+          <Pressable onPress={cycleSnap} style={{ alignItems: "center", gap: 6, width: "100%" }} testID="sheet-handle">
+            <View style={{ width: 42, height: 5, borderRadius: 99, backgroundColor: colors.border }} />
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", width: "100%", paddingHorizontal: space.lg }}>
+              <Text style={{ fontFamily: font.bold, fontSize: 15, color: colors.onSurface }}>
+                {sorted.length} Open Job{sorted.length === 1 ? "" : "s"} Nearby
+              </Text>
+              <Text style={{ fontFamily: font.semibold, fontSize: 12, color: colors.brandPrimary }}>
+                {snap === "full" ? "Show map" : snap === "half" ? "Expand" : "Slide up"}
+              </Text>
             </View>
-          }
-          ListEmptyComponent={<EmptyState testID="find-empty" icon="hammer-outline" title="No open gigs right now" body="Pull down to refresh. New jobs show up as customers post them." />}
-        />
-      )}
+          </Pressable>
+        </View>
+
+        {jobs === null && !error ? (
+          <Centered><ActivityIndicator color={colors.brandPrimary} /></Centered>
+        ) : error ? (
+          <Centered testID="find-error">
+            <Text style={{ fontFamily: font.medium, color: colors.onSurface }}>{error}</Text>
+            <Button testID="find-retry-button" title="Retry" onPress={() => load(filter)} />
+          </Centered>
+        ) : (
+          <FlatList
+            data={sorted}
+            keyExtractor={(j) => j.id}
+            contentContainerStyle={{ paddingHorizontal: space.lg, paddingTop: space.xs, gap: space.md, paddingBottom: bottomChrome + space.xl, flexGrow: 1 }}
+            refreshControl={
+              <RefreshControl
+                refreshing={refreshing}
+                onRefresh={async () => {
+                  setRefreshing(true);
+                  await load(filter);
+                  setRefreshing(false);
+                }}
+                tintColor={colors.brandPrimary}
+              />
+            }
+            renderItem={({ item, index }) => (
+              <JobCard
+                job={item}
+                index={index}
+                showPayout
+                distance={dist(item)}
+                footer={
+                  item.service === "junk" && !user?.owns_truck ? (
+                    <Button title="Truck required (Profile)" icon="car-outline" variant="ghost" onPress={() => router.push("/profile")} />
+                  ) : (
+                    <Button testID={`accept-job-${item.id}`} title="Accept gig" icon="checkmark" loading={accepting === item.id} onPress={() => accept(item.id)} />
+                  )
+                }
+              />
+            )}
+            ListHeaderComponent={
+              <View style={{ gap: space.sm }}>
+                {surge ? (
+                  <View testID="surge-banner" style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: colors.warning }}>
+                    <Ionicons name="thunderstorm" size={18} color={colors.onWarning} />
+                    <Text style={{ flex: 1, fontFamily: font.bold, fontSize: 12, lineHeight: 17, color: colors.onWarning }}>
+                      Storm surge ×{surge.multiplier} active until {new Date(surge.until).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}.
+                    </Text>
+                  </View>
+                ) : null}
+                {early.length ? (
+                  <Pressable testID="early-access-banner" onPress={() => router.push("/paywall")} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: colors.brandSecondary }}>
+                    <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 12, color: colors.onBrandSecondary }}>
+                      {early.length} new gig{early.length > 1 ? "s" : ""} just posted. Plus members see them first.
+                    </Text>
+                    <Text style={{ fontFamily: font.bold, fontSize: 12, color: colors.brandPrimary }}>Get Plus</Text>
+                  </Pressable>
+                ) : null}
+                <NearbyToggle coords={coords} onCoords={setCoords} />
+              </View>
+            }
+            ListEmptyComponent={
+              <EmptyState testID="find-empty" icon="hammer-outline" title="No open gigs right now" body="Pull down to refresh. New jobs show up on the map as clients post them." />
+            }
+          />
+        )}
+      </Animated.View>
     </View>
   );
 }

@@ -1149,15 +1149,29 @@ async def estimate_route(body: EstimateIn, authorization: str = Header(None)):
 
 
 # ---------------------------------------------------------------- stripe helpers
+def _stripe_key() -> str:
+    return (os.environ.get("STRIPE_SECRET_KEY") or "").strip()
+
+
+def _has_real_stripe_key() -> bool:
+    k = _stripe_key()
+    return k.startswith(("sk_test_", "sk_live_", "rk_test_", "rk_live_"))
+
+
+def _sandbox_payments() -> bool:
+    if _has_real_stripe_key():
+        return False
+    return (os.environ.get("ALLOW_SANDBOX_PAYMENTS") or "true").strip().lower() != "false"
+
+
 def stripe_ready() -> None:
-    key = os.environ.get("STRIPE_SECRET_KEY")
-    if not key:
-        raise HTTPException(503, "Payments are not configured yet")
-    stripe.api_key = key
+    if not _has_real_stripe_key():
+        raise HTTPException(503, "Stripe is not configured yet (set STRIPE_SECRET_KEY to a valid sk_test_ or sk_live_ key)")
+    stripe.api_key = _stripe_key()
 
 
 def test_mode() -> bool:
-    return "_test_" in (os.environ.get("STRIPE_SECRET_KEY") or "")
+    return "_test_" in _stripe_key() or _sandbox_payments()
 
 
 class OriginIn(BaseModel):
@@ -1167,19 +1181,25 @@ class OriginIn(BaseModel):
 def check_origin(origin_url: str, request: Request) -> None:
     # Behind the ingress request.url carries the internal host, so also accept the forwarded public host.
     h = request.headers
-    allowed = {request.url.hostname, urlparse(h.get("origin") or "").hostname}
+    allowed = {request.url.hostname, urlparse(h.get("origin") or "").hostname, "localhost", "127.0.0.1"}
     for name in ("x-forwarded-host", "host"):
         for v in (h.get(name) or "").split(","):
             if v.strip():
                 allowed.add(v.strip().split(":")[0])
     u = urlparse(origin_url)
-    if u.scheme != "https" or u.hostname not in allowed:
+    scheme_ok = u.scheme == "https" or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1"))
+    if not scheme_ok or u.hostname not in allowed:
         raise HTTPException(400, "Invalid origin_url")
 
 
 async def stripe_customer(user: dict) -> str:
     if user.get("stripe_customer_id"):
         return user["stripe_customer_id"]
+    if _sandbox_payments():
+        cid = f"cus_sandbox_{user['user_id'][:12]}"
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"stripe_customer_id": cid}})
+        user["stripe_customer_id"] = cid
+        return cid
     stripe_ready()
     c = await run_in_threadpool(lambda: stripe.Customer.create(
         email=user.get("email"), name=user.get("name"), metadata={"user_id": user["user_id"]}))
@@ -1191,8 +1211,14 @@ async def stripe_customer(user: dict) -> str:
 async def card_for(user: dict) -> tuple[str, str]:
     """Customer + saved card of a client. Sample/test people get Stripe's test card in test mode."""
     if user.get("payment_method_id"):
-        return user["stripe_customer_id"], user["payment_method_id"]
+        return user.get("stripe_customer_id") or f"cus_sandbox_{user['user_id'][:12]}", user["payment_method_id"]
     if user.get("is_demo") and test_mode():
+        if _sandbox_payments():
+            cust = await stripe_customer(user)
+            pm_id = "pm_sandbox_visa_4242"
+            await db.users.update_one({"user_id": user["user_id"]}, {"$set": {
+                "payment_method_id": pm_id, "card": {"brand": "visa", "last4": "4242", "sandbox": True}}})
+            return cust, pm_id
         try:
             cust = await stripe_customer(user)
             pm = await run_in_threadpool(lambda: stripe.PaymentMethod.attach("pm_card_visa", customer=cust))
@@ -1209,6 +1235,13 @@ async def hold_card(job: dict, amount_cents: int) -> Optional[str]:
     """Place a manual-capture authorization hold on the client's saved card when submitting a job."""
     customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
     cust, pm = await card_for(customer)
+    if _sandbox_payments() or str(pm).startswith("pm_sandbox_"):
+        pi_id = f"pi_sandbox_hold_{uuid.uuid4().hex[:16]}"
+        await db.payment_transactions.insert_one({
+            "session_id": pi_id, "stripe_payment_intent_id": pi_id, "user_id": job["customer_id"], "job_id": job["id"],
+            "amount_cents": amount_cents, "currency": "usd", "kind": "hold (sandbox)", "status": "authorized", "payment_status": "held",
+            "created_at": now(), "updated_at": now()})
+        return pi_id
     stripe_ready()
     try:
         pi = await run_in_threadpool(lambda: stripe.PaymentIntent.create(
@@ -1233,6 +1266,17 @@ async def capture_hold(job: dict) -> Optional[str]:
     hold_id = job.get("payment_hold_intent_id")
     if not hold_id:
         return None
+    if _sandbox_payments() or str(hold_id).startswith("pi_sandbox_"):
+        amt = int(job.get("hold_amount_cents") or cents(job["price"]))
+        await db.payment_transactions.update_one(
+            {"stripe_payment_intent_id": hold_id},
+            {"$set": {"kind": "job accepted (sandbox)", "status": "completed", "payment_status": "paid", "updated_at": now()}},
+        )
+        await db.jobs.update_one(
+            {"id": job["id"]},
+            {"$set": {"hold_status": "captured"}, "$push": {"payment_intents": {"id": hold_id, "amount_cents": amt}}},
+        )
+        return hold_id
     stripe_ready()
     try:
         pi = await run_in_threadpool(lambda: stripe.PaymentIntent.capture(hold_id))
@@ -1256,6 +1300,12 @@ async def release_hold(job: dict) -> bool:
     hold_id = job.get("payment_hold_intent_id")
     if not hold_id or job.get("hold_status") != "authorized":
         return False
+    if _sandbox_payments() or str(hold_id).startswith("pi_sandbox_"):
+        await db.payment_transactions.update_one(
+            {"stripe_payment_intent_id": hold_id},
+            {"$set": {"status": "cancelled", "payment_status": "released", "updated_at": now()}},
+        )
+        return True
     stripe_ready()
     try:
         await run_in_threadpool(lambda: stripe.PaymentIntent.cancel(hold_id))
@@ -1272,6 +1322,14 @@ async def release_hold(job: dict) -> bool:
 async def charge(job: dict, amount_cents: int, what: str) -> str:
     customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
     cust, pm = await card_for(customer)
+    if _sandbox_payments() or str(pm).startswith("pm_sandbox_"):
+        pi_id = f"pi_sandbox_{uuid.uuid4().hex[:16]}"
+        await db.payment_transactions.insert_one({
+            "session_id": pi_id, "stripe_payment_intent_id": pi_id, "user_id": job["customer_id"], "job_id": job["id"],
+            "amount_cents": amount_cents, "currency": "usd", "kind": f"{what} (sandbox)", "status": "completed", "payment_status": "paid",
+            "created_at": now(), "updated_at": now()})
+        await db.jobs.update_one({"id": job["id"]}, {"$push": {"payment_intents": {"id": pi_id, "amount_cents": amount_cents}}})
+        return pi_id
     stripe_ready()
     try:
         pi = await run_in_threadpool(lambda: stripe.PaymentIntent.create(
@@ -1293,13 +1351,28 @@ async def charge(job: dict, amount_cents: int, what: str) -> str:
 
 async def refund(job: dict, amount_cents: Optional[int] = None) -> None:
     """Refund amount_cents (or everything) across the job's charges."""
-    stripe_ready()
     left = amount_cents
     for p in job.get("payment_intents") or []:
         amt = p["amount_cents"] if left is None else min(left, p["amount_cents"])
         if amt <= 0:
             continue
-        await run_in_threadpool(lambda p=p, amt=amt: stripe.Refund.create(payment_intent=p["id"], amount=amt))
+        if _sandbox_payments() or str(p.get("id") or "").startswith("pi_sandbox_"):
+            await db.payment_transactions.insert_one({
+                "session_id": f"re_sandbox_{uuid.uuid4().hex[:14]}",
+                "stripe_payment_intent_id": p["id"],
+                "user_id": job["customer_id"],
+                "job_id": job["id"],
+                "amount_cents": -amt,
+                "currency": "usd",
+                "kind": "refund (sandbox)",
+                "status": "refunded",
+                "payment_status": "refunded",
+                "created_at": now(),
+                "updated_at": now(),
+            })
+        else:
+            stripe_ready()
+            await run_in_threadpool(lambda p=p, amt=amt: stripe.Refund.create(payment_intent=p["id"], amount=amt))
         if left is not None:
             left -= amt
 
@@ -1308,6 +1381,18 @@ async def refund(job: dict, amount_cents: Optional[int] = None) -> None:
 @api.post("/payments/card-setup")
 async def card_setup(body: OriginIn, request: Request, user=Depends(current_user)):
     check_origin(body.origin_url, request)
+    if _sandbox_payments():
+        cust = await stripe_customer(user)
+        await db.users.update_one(
+            {"user_id": user["id"]},
+            {"$set": {
+                "stripe_customer_id": cust,
+                "payment_method_id": "pm_sandbox_visa_4242",
+                "card": {"brand": "visa", "last4": "4242", "sandbox": True},
+                "card_setup_session": None,
+            }},
+        )
+        return {"url": f"{body.origin_url}/payment/success", "sandbox": True}
     stripe_ready()
     try:
         cust = await stripe_customer(user)
@@ -1317,12 +1402,14 @@ async def card_setup(body: OriginIn, request: Request, user=Depends(current_user
             metadata={"user_id": user["id"]}))
     except stripe.StripeError as e:
         logger.warning("card setup failed: %s", e)
-        raise HTTPException(502, "Could not start card setup, try again")
+        raise HTTPException(502, f"Stripe card setup failed: {getattr(e, 'user_message', None) or 'check STRIPE_SECRET_KEY'}")
     await db.users.update_one({"user_id": user["id"]}, {"$set": {"card_setup_session": s.id}})
     return {"url": s.url}
 
 
 async def save_card(session_id: str) -> None:
+    if _sandbox_payments():
+        return
     s = await run_in_threadpool(lambda: stripe.checkout.Session.retrieve(session_id, expand=["setup_intent.payment_method"]))
     if s.status != "complete" or not s.setup_intent or not s.setup_intent.payment_method:
         return
@@ -1333,7 +1420,7 @@ async def save_card(session_id: str) -> None:
 
 @api.post("/payments/card-refresh")
 async def card_refresh(user=Depends(current_user)):
-    if user.get("card_setup_session"):
+    if user.get("card_setup_session") and _has_real_stripe_key():
         stripe_ready()
         try:
             await save_card(user["card_setup_session"])

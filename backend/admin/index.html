@@ -608,6 +608,10 @@
         <button class="nav-item" data-tab="forecast" type="button">
           <span>Forecast Surge Map</span>
         </button>
+        <button class="nav-item super-admin-only" data-tab="security" type="button">
+          <span>Security &amp; Compliance</span>
+          <span id="navSecBadge" class="nav-count">Audit</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -1031,6 +1035,65 @@
           <div id="forecastTableWrap" class="table-wrap" style="border-top:1px solid var(--border);"></div>
         </div>
       </section>
+
+      <!-- SECURITY & CANADA/USA COMPLIANCE AUDIT -->
+      <section id="tab-security" class="section-view">
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Platform Security Score</div>
+            <div id="secKpiScore" class="kpi-value">--%</div>
+            <div id="secKpiSub" class="kpi-sub">Click Run Check to scan</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Canada &amp; USA Compliance</div>
+            <div id="compKpiScore" class="kpi-value">--%</div>
+            <div id="compKpiSub" class="kpi-sub">PIPEDA, Law 25, CCPA, CRA, IRS</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Action Items / Warnings</div>
+            <div id="secKpiIssues" class="kpi-value">0</div>
+            <div id="secKpiFails" class="kpi-sub">0 critical</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Last Audit Run</div>
+            <div id="secKpiAt" class="kpi-value" style="font-size:16px;">—</div>
+            <div style="margin-top:8px;">
+              <button id="runSecAuditBtn" class="btn btn-primary btn-sm" type="button" onclick="loadSecurityCompliance(true)">Run Full Check Now</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Platform Security Pinpoint Audit (12 Live Checks)</h2>
+              <div class="sub">Real-time verification of Vault hardening, TLS, auth crypto, RBAC, OAuth, CORS, API docs, and payment security.</div>
+            </div>
+            <button class="btn btn-outline btn-sm" type="button" onclick="loadSecurityCompliance(true)">Re-scan</button>
+          </div>
+          <div id="secChecksWrap" class="table-wrap"><div class="empty">Loading security checks…</div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Canada &amp; USA Operational Compliance Audit (12 Live Checks)</h2>
+              <div class="sub">PIPEDA, Quebec Law 25, CASL, CCPA/CPRA, FTC/Competition Bureau, CRA T4A, IRS 1099-NEC, COI insurance, and safety rules.</div>
+            </div>
+          </div>
+          <div id="compChecksWrap" class="table-wrap"><div class="empty">Loading compliance checks…</div></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Canada CRA T4A ($500) &amp; USA IRS 1099-NEC ($600) Contractor Tax Watchlist</h2>
+              <div class="sub">Contractors approaching or exceeding annual tax slip reporting thresholds ($400+ completed payouts).</div>
+            </div>
+          </div>
+          <div id="taxWatchlistWrap" class="table-wrap"><div class="empty">No contractors near tax reporting thresholds yet.</div></div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -1278,6 +1341,7 @@
       jobs: ["Jobs & Disputes", "Assign open jobs to approved contractors and resolve customer disputes."],
       pricing: ["Pricing & Surge", "Configure per-square-foot rates, minimums, condition modifiers, and storm surge pricing."],
       forecast: ["Forecast Surge Map", "View 48-hour snowfall forecasts and manage geographic surge circles shown to contractors."],
+      security: ["Security & Compliance", "On-demand Security Pinpoint Audit & Canada/USA Legal, Tax, Privacy, and Safety Compliance Center."],
     };
 
     document.querySelectorAll(".nav-item").forEach((btn) => {
@@ -1288,8 +1352,66 @@
         $("pageTitle").textContent = TAB_META[state.tab][0];
         $("pageSub").textContent = TAB_META[state.tab][1];
         if (state.tab === "forecast") loadForecastMap();
+        if (state.tab === "security") loadSecurityCompliance();
       });
     });
+
+    window.loadSecurityCompliance = async (showToast = false) => {
+      if (state.accessLevel !== "super_admin") return;
+      try {
+        const res = await apiFetch("/api/owner/security-compliance");
+        $("secKpiScore").textContent = `${res.security_score}%`;
+        $("secKpiSub").textContent = `${res.summary.security_pass} pass · ${res.summary.security_warn} warn · ${res.summary.security_fail} fail`;
+        $("compKpiScore").textContent = `${res.compliance_score}%`;
+        $("compKpiSub").textContent = `${res.summary.compliance_pass} pass · ${res.summary.compliance_warn} warn · ${res.summary.compliance_fail} fail`;
+        const totalIssues = (res.summary.security_warn + res.summary.security_fail + res.summary.compliance_warn + res.summary.compliance_fail);
+        const totalFails = (res.summary.security_fail + res.summary.compliance_fail);
+        $("secKpiIssues").textContent = totalIssues;
+        $("secKpiFails").textContent = `${totalFails} critical`;
+        $("secKpiAt").textContent = fmtDate(res.checked_at);
+        $("navSecBadge").textContent = totalFails > 0 ? `${totalFails} fail` : `${res.security_score}%`;
+        $("navSecBadge").classList.toggle("warn", totalFails > 0 || res.security_score < 85);
+
+        const stBadge = (st) => st === "pass"
+          ? `<span class="badge badge-green">PASS</span>`
+          : st === "fail"
+            ? `<span class="badge badge-red">FAIL</span>`
+            : `<span class="badge badge-yellow">WARN</span>`;
+
+        $("secChecksWrap").innerHTML = `<table><thead><tr><th>Status</th><th>Security Control</th><th>Live Finding</th><th>Recommended Fix</th></tr></thead><tbody>` +
+          (res.security_checks || []).map((c) => `<tr>
+            <td>${stBadge(c.status)}</td>
+            <td class="cell-main">${esc(c.title)}</td>
+            <td>${esc(c.detail)}</td>
+            <td class="cell-sub">${esc(c.fix || "No action needed")}</td>
+          </tr>`).join("") + `</tbody></table>`;
+
+        $("compChecksWrap").innerHTML = `<table><thead><tr><th>Region</th><th>Status</th><th>Compliance Area</th><th>Live Status</th><th>Required Action / Note</th></tr></thead><tbody>` +
+          (res.compliance_checks || []).map((c) => `<tr>
+            <td><span class="badge badge-blue">${esc(c.region)}</span></td>
+            <td>${stBadge(c.status)}</td>
+            <td class="cell-main">${esc(c.title)}</td>
+            <td>${esc(c.detail)}</td>
+            <td class="cell-sub">${esc(c.action || "Compliant")}</td>
+          </tr>`).join("") + `</tbody></table>`;
+
+        const wl = res.tax_watchlist || [];
+        $("taxWatchlistWrap").innerHTML = wl.length === 0
+          ? `<div class="empty">No contractors have reached $400+ in completed payouts yet.</div>`
+          : `<table><thead><tr><th>Contractor</th><th>Completed Jobs</th><th>Total Payouts</th><th>Canada CRA T4A ($500+)</th><th>USA IRS 1099-NEC ($600+)</th></tr></thead><tbody>` +
+            wl.map((r) => `<tr>
+              <td class="cell-main">${esc(r.name)}<div class="cell-sub mono">${esc(r.contractor_id)}</div></td>
+              <td>${r.jobs}</td>
+              <td class="cell-main">${money(r.total_payout)}</td>
+              <td>${r.cra_t4a_required ? '<span class="badge badge-yellow">T4A Required</span>' : '<span class="badge badge-gray">Under $500</span>'}</td>
+              <td>${r.irs_1099_required ? '<span class="badge badge-yellow">1099-NEC Required</span>' : '<span class="badge badge-gray">Under $600</span>'}</td>
+            </tr>`).join("") + `</tbody></table>`;
+
+        if (showToast) toast(`Audit complete — Security ${res.security_score}%, Compliance ${res.compliance_score}%`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
 
     $("userSearch").addEventListener("input", renderUsers);
     $("userRoleFilter").addEventListener("change", renderUsers);

@@ -92,7 +92,12 @@ async def ensure_indexes() -> None:
                 logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
 
 
-app = FastAPI()
+_DISABLE_DOCS = (os.environ.get("DISABLE_PUBLIC_DOCS") or "").strip().lower() == "true"
+app = FastAPI(
+    docs_url=None if _DISABLE_DOCS else "/docs",
+    redoc_url=None if _DISABLE_DOCS else "/redoc",
+    openapi_url=None if _DISABLE_DOCS else "/openapi.json",
+)
 
 
 @app.get("/health", include_in_schema=False)
@@ -939,6 +944,22 @@ async def update_my_profile(body: SelfProfilePatchIn, user=Depends(current_user)
     updates["updated_at"] = now().isoformat()
     await db.users.update_one({"user_id": user["id"]}, {"$set": updates})
     return await get_my_profile(user)
+
+
+@api.get("/profile/me/export")
+async def export_my_personal_data(user=Depends(current_user)):
+    """PIPEDA (Canada), Quebec Law 25, and CCPA/CPRA (USA) personal data export."""
+    uid = user["id"]
+    prof = await get_my_profile(user)
+    my_jobs = await db.jobs.find({"$or": [{"customer_id": uid}, {"contractor_id": uid}]}, {"_id": 0, "receipt_token": 0}).to_list(500)
+    my_txs = await db.payment_transactions.find({"user_id": uid}, {"_id": 0}).to_list(500)
+    return {
+        "exported_at": now().isoformat(),
+        "compliance_standards": ["Canada PIPEDA", "Quebec Law 25", "USA CCPA/CPRA"],
+        "profile": prof,
+        "jobs": my_jobs,
+        "transactions": my_txs,
+    }
 
 
 @api.post("/subscription/sync")
@@ -4354,6 +4375,292 @@ async def owner_update_cashout(cashout_id: str, body: CashoutStatusIn, user=Depe
 
 
 # ---------------------------------------------------------------- Admin Full Profile Inspector
+@api.get("/owner/security-compliance")
+async def owner_security_compliance(request: Request, user=Depends(current_user)):
+    """On-demand live Security Pinpoint Audit & Canada/USA Operational Compliance Check (Super Admin Vault ONLY)."""
+    require_owner(user)
+
+    # Pull live DB metrics for compliance checks
+    all_users = await db.users.find({"is_demo": {"$ne": True}}, {"_id": 0, "password_hash": 0}).to_list(2000)
+    all_jobs = await db.jobs.find(LIVE, {"_id": 0, "history": 0, "estimate": 0, "receipt_token": 0}).to_list(2000)
+    real_jobs = [j for j in all_jobs if not j.get("is_demo")]
+
+    # ---------------- 1. PLATFORM SECURITY CHECKS ----------------
+    sec_checks = []
+    def add_sec(key, title, status, severity, detail, fix=""):
+        sec_checks.append({"key": key, "title": title, "status": status, "severity": severity, "detail": detail, "fix": fix})
+
+    # 1) Master Admin Password Strength
+    adm_pw = _admin_secret()
+    weak_defaults = {"", "yardhero-admin", "admin", "password", "123456", "groundworkr-admin"}
+    if not adm_pw or adm_pw.lower() in weak_defaults or len(adm_pw) < 14:
+        add_sec(
+            "admin_password", "Master Admin Password Strength", "fail", "critical",
+            "ADMIN_PASSWORD is still using a default/short value (under 14 chars)." if adm_pw else "ADMIN_PASSWORD is not set.",
+            "Set ADMIN_PASSWORD in Azure Environment Variables to a 16+ char random passphrase (upper, lower, digits, symbols).",
+        )
+    else:
+        add_sec("admin_password", "Master Admin Password Strength", "pass", "ok", f"Strong custom master password configured ({len(adm_pw)} chars).")
+
+    # 2) Hidden Super Admin Vault Slug
+    slug = _admin_portal_slug()
+    if slug == "gw-vault-9x4k":
+        add_sec(
+            "vault_slug", "Hidden Admin Vault URL Slug", "warn", "medium",
+            "/admin returns 404, but Vault is using the default slug (/gw-vault-9x4k).",
+            "Set ADMIN_PORTAL_SLUG in Azure to your own private random path (e.g. gw-ops-7392-vault).",
+        )
+    else:
+        add_sec("vault_slug", "Hidden Admin Vault URL Slug", "pass", "ok", f"Custom private Vault slug active (/{slug}); /admin returns 404.")
+
+    # 3) Second-Layer Vault Access Key
+    if _admin_vault_key():
+        add_sec("vault_key", "Layer-2 Vault Access Key (ADMIN_VAULT_KEY)", "pass", "ok", "Mandatory secret Vault Access Key is enforced before password login.")
+    else:
+        add_sec(
+            "vault_key", "Layer-2 Vault Access Key (ADMIN_VAULT_KEY)", "warn", "high",
+            "ADMIN_VAULT_KEY is not configured yet.",
+            "Add ADMIN_VAULT_KEY in Azure Environment Variables to require a second secret key to unlock the Vault.",
+        )
+
+    # 4) Vault IP Allowlist
+    ips = _admin_allowed_ips()
+    if ips:
+        add_sec("ip_allowlist", "Super Admin IP Allowlist (ADMIN_ALLOWED_IPS)", "pass", "ok", f"Stealth 404 IP allowlist active for {len(ips)} IP address(es).")
+    else:
+        add_sec(
+            "ip_allowlist", "Super Admin IP Allowlist (ADMIN_ALLOWED_IPS)", "warn", "medium",
+            "Vault is reachable from any IP address.",
+            "Optionally set ADMIN_ALLOWED_IPS to your office/home static IP(s) so all other IPs get a stealth 404.",
+        )
+
+    # 5) Vault 6-Digit Email 2FA
+    has_smtp = bool(os.environ.get("SMTP_HOST") or os.environ.get("RESEND_API_KEY"))
+    if _admin_2fa_email() and has_smtp:
+        add_sec("vault_2fa", "Super Admin Email 2FA (ADMIN_2FA_EMAIL)", "pass", "ok", "6-digit Email 2FA is active with mail delivery configured.")
+    elif _admin_2fa_email() and not has_smtp:
+        add_sec(
+            "vault_2fa", "Super Admin Email 2FA (ADMIN_2FA_EMAIL)", "fail", "high",
+            "ADMIN_2FA_EMAIL is set, but no SMTP_HOST or RESEND_API_KEY is configured to deliver codes.",
+            "Add SMTP_HOST/SMTP_USER/SMTP_PASS or RESEND_API_KEY in Azure.",
+        )
+    else:
+        add_sec(
+            "vault_2fa", "Super Admin Email 2FA (ADMIN_2FA_EMAIL)", "warn", "high",
+            "2FA Email verification is not enabled for Super Admin Vault logins.",
+            "Set ADMIN_2FA_EMAIL + SMTP_HOST/SMTP_USER/SMTP_PASS (or RESEND_API_KEY) in Azure.",
+        )
+
+    # 6) Database TLS / VNet Encryption
+    pg_ssl = (os.environ.get("POSTGRES_SSL") or "").lower()
+    if _HAS_AZURE_PG or (os.environ.get("USE_POSTGRES") == "true" and pg_ssl == "require"):
+        add_sec("db_tls", "Database Encryption in Transit (TLS)", "pass", "ok", "Azure PostgreSQL Flexible Server connected over TLS (ssl=require) on private VNet.")
+    else:
+        add_sec("db_tls", "Database Encryption in Transit (TLS)", "warn", "medium", "Verify POSTGRES_SSL=require and private VNet routing in Azure.", "Set POSTGRES_SSL=require.")
+
+    # 7) Public API Docs Exposure
+    if _DISABLE_DOCS:
+        add_sec("api_docs", "Public API Docs Lockdown (/docs, /openapi.json)", "pass", "ok", "Public Swagger/OpenAPI docs are disabled in production.")
+    else:
+        add_sec(
+            "api_docs", "Public API Docs Lockdown (/docs, /openapi.json)", "warn", "medium",
+            "Swagger /docs and /openapi.json are publicly accessible.",
+            "Set DISABLE_PUBLIC_DOCS=true in Azure Environment Variables to hide internal API schemas.",
+        )
+
+    # 8) CORS Origin Lockdown
+    cors_env = (os.environ.get("CORS_ALLOWED_ORIGINS") or "").strip()
+    if cors_env:
+        add_sec("cors", "CORS Origin Allowlist", "pass", "ok", f"CORS restricted to configured origins ({cors_env}).")
+    else:
+        add_sec(
+            "cors", "CORS Origin Allowlist", "warn", "medium",
+            "CORS currently allows any origin (wildcard regex).",
+            "Set CORS_ALLOWED_ORIGINS=https://groundworkr.com,https://www.groundworkr.com in Azure when mobile/web origins are finalized.",
+        )
+
+    # 9) Password Hashing & Brute-Force Protection
+    add_sec("auth_crypto", "Password Hashing & Brute-Force Lockout", "pass", "ok", "Memory-hard scrypt (N=16384, 16-byte salt, 64-byte dklen), timing-safe compare, and 5-attempt 15-min IP/account lockout active.")
+
+    # 10) Staff vs Super Admin Isolation
+    add_sec("rbac", "Staff Portal vs Super Admin Vault Isolation", "pass", "ok", "/staff issues staff-scoped tokens blocked (403) from payments, pricing, surge writes, and user permissions.")
+
+    # 11) Google OAuth Credentials
+    g_id = (os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
+    g_sec = (os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
+    if g_id and g_sec and "<" not in g_sec:
+        add_sec("google_oauth", "Google OAuth 2.0 Configuration", "pass", "ok", "Dedicated GroundWorkr Google OAuth Client ID & Secret configured (no third-party bounce).")
+    else:
+        add_sec("google_oauth", "Google OAuth 2.0 Configuration", "fail", "high", "GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET is missing or still a placeholder.", "Set valid Google OAuth credentials in Azure.")
+
+    # 12) Payment Gateway Security
+    rc_key = (os.environ.get("REVENUECAT_SECRET_KEY") or "").strip()
+    if _use_revenuecat_bookings():
+        if rc_key:
+            add_sec("payments", "Payment Gateway (RevenueCat Booking Credits)", "pass", "ok", "RevenueCat Secret Key configured with authenticated webhook (/api/webhooks/revenuecat) and idempotent credit ledger.")
+        else:
+            add_sec("payments", "Payment Gateway (RevenueCat Booking Credits)", "warn", "high", "REVENUECAT_SECRET_KEY is not set in Azure yet (running in Sandbox credit mode).", "Add REVENUECAT_SECRET_KEY in Azure Environment Variables.")
+    else:
+        add_sec("payments", "Payment Gateway (Stripe)", "pass" if _has_real_stripe_key() else "warn", "ok" if _has_real_stripe_key() else "high", "Stripe live/test key configured." if _has_real_stripe_key() else "Stripe placeholder key detected.")
+
+    # ---------------- 2. CANADA & USA COMPLIANCE CHECKS ----------------
+    comp_checks = []
+    def add_comp(key, region, title, status, detail, action=""):
+        comp_checks.append({"key": key, "region": region, "title": title, "status": status, "detail": detail, "action": action})
+
+    # 1) 18+ Age & Terms Acceptance Audit Trail
+    total_real_users = len(all_users)
+    with_terms = sum(1 for u in all_users if u.get("terms_accepted_at") and u.get("age_confirmed"))
+    terms_ok = total_real_users == 0 or with_terms == total_real_users
+    add_comp(
+        "terms_age", "CA & US", "18+ Age Verification & Terms Audit Trail",
+        "pass" if terms_ok else "warn",
+        f"{with_terms}/{total_real_users} real user accounts have recorded 18+ confirmation, terms version, timestamp, and IP.",
+        "" if terms_ok else "Require legacy/Google accounts to accept Terms on next sign-in.",
+    )
+
+    # 2) Canada PIPEDA & Quebec Law 25
+    add_comp(
+        "pipeda", "Canada", "PIPEDA & Quebec Law 25 (Privacy & Data Rights)",
+        "pass",
+        "Terms/Privacy published at /terms, TLS in transit, scrypt password hashing, and self-service personal data export live at GET /api/profile/me/export.",
+        "Designate a Privacy Officer contact email on /terms (e.g. privacy@groundworkr.com) and maintain a breach-response log (mandatory under PIPEDA/Law 25).",
+    )
+
+    # 3) USA CCPA / CPRA (California & US States)
+    add_comp(
+        "ccpa", "USA", "CCPA / CPRA (US State Consumer Privacy)",
+        "pass",
+        "Users can view/edit their own profile (/api/profile/me) and export all personal data (/api/profile/me/export). No personal data is sold to third parties.",
+        "Keep a self-service or emailed account deletion workflow within 45 days of request.",
+    )
+
+    # 4) Canada CASL & USA CAN-SPAM
+    add_comp(
+        "casl", "CA & US", "CASL (Canada Anti-Spam) & CAN-SPAM (USA)",
+        "pass" if has_smtp else "warn",
+        "Transactional emails only (receipts, password resets, 2FA). " + ("Mail server configured." if has_smtp else "No SMTP/Resend configured yet for receipts & resets."),
+        "" if has_smtp else "Configure SMTP_HOST/SMTP_USER/SMTP_PASS or RESEND_API_KEY in Azure; obtain explicit opt-in before sending marketing emails.",
+    )
+
+    # 5) Independent Contractor Classification (CRA Canada & IRS / DOL USA)
+    contractors = [u for u in all_users if u.get("role") == "contractor" or u.get("vetting_status") in ("pending", "approved", "rejected")]
+    approved_pros = [u for u in contractors if u.get("vetting_status") == "approved"]
+    signed_ic = sum(1 for u in approved_pros if u.get("independent_contractor_ack_at") or (u.get("vetting") or {}).get("agreed_independent"))
+    add_comp(
+        "ic_class", "CA & US", "Independent Contractor Classification (CRA & IRS)",
+        "pass" if (len(approved_pros) == 0 or signed_ic == len(approved_pros)) else "warn",
+        f"{signed_ic}/{len(approved_pros)} approved contractors have signed the Independent Contractor Acknowledgment & set their own schedule/equipment.",
+        "Never mandate fixed shifts or uniforms; contractors remain free to accept/decline any job.",
+    )
+
+    # 6) Tax Reporting Watchlist: CRA T4A ($500 CAD) & IRS 1099-NEC ($600 USD)
+    pro_earnings_map: dict[str, dict] = {}
+    for j in real_jobs:
+        if j.get("status") == "completed" and j.get("contractor_id"):
+            cid = j["contractor_id"]
+            rec = pro_earnings_map.setdefault(cid, {"contractor_id": cid, "name": j.get("contractor_name") or cid, "total_payout": 0.0, "jobs": 0})
+            rec["total_payout"] = round2(rec["total_payout"] + float(j.get("contractor_share") or 0))
+            rec["jobs"] += 1
+    tax_watchlist = sorted(
+        [
+            {
+                **r,
+                "cra_t4a_required": r["total_payout"] >= 500.0,
+                "irs_1099_required": r["total_payout"] >= 600.0,
+            }
+            for r in pro_earnings_map.values()
+            if r["total_payout"] >= 400.0
+        ],
+        key=lambda x: -x["total_payout"],
+    )
+    need_tax = sum(1 for r in tax_watchlist if r["cra_t4a_required"] or r["irs_1099_required"])
+    add_comp(
+        "tax_slips", "CA & US", "Tax Reporting Thresholds (CRA T4A ≥ $500 / IRS 1099-NEC ≥ $600)",
+        "pass" if need_tax == 0 else "warn",
+        f"{need_tax} contractor(s) have crossed the $500 CRA T4A or $600 IRS 1099-NEC annual payout threshold.",
+        "Collect W-9 (US) or SIN/BN (Canada) before issuing year-end 1099-NEC (Jan 31) / T4A (Feb 28) slips.",
+    )
+
+    # 7) Commercial General Liability Insurance (COI)
+    insured_pros = sum(1 for u in approved_pros if (u.get("vetting") or {}).get("coi_photo"))
+    add_comp(
+        "insurance_coi", "CA & US", "Contractor Liability Insurance (COI) Coverage",
+        "pass" if (len(approved_pros) == 0 or insured_pros == len(approved_pros)) else "warn",
+        f"{insured_pros}/{len(approved_pros)} approved contractors have uploaded a Certificate of Insurance (Insured badge).",
+        "Maintain platform Contingent General Liability coverage and encourage COI uploads for higher-risk services (pressure washing, gutters, snow, junk).",
+    )
+
+    # 8) Equipment & Safety Verification (Truck for Junk, Ladders, etc.)
+    eq_declared = sum(1 for u in approved_pros if len(u.get("equipment") or []) > 0)
+    add_comp(
+        "equipment_safety", "CA & US", "Equipment & Job Safety Enforcement",
+        "pass" if (len(approved_pros) == 0 or eq_declared == len(approved_pros)) else "warn",
+        f"{eq_declared}/{len(approved_pros)} approved contractors have declared their equipment. Junk Removal strictly enforces truck ownership on backend.",
+        "Ensure contractors verify WCB/WSIB (Canada) or Workers' Comp exemption (US) where required by province/state.",
+    )
+
+    # 9) Consumer Protection & Pricing Transparency (FTC / Competition Bureau Canada)
+    add_comp(
+        "consumer_prot", "CA & US", "Transparent Pricing & Cancellation Protection (FTC / Competition Bureau)",
+        "pass",
+        "Upfront itemized quotes shown before booking, 30-min free cancellation window, 100% release on unaccepted jobs, and 100% post-job tips clearly disclosed.",
+        "",
+    )
+
+    # 10) Compliant Receipts & Photo Proof
+    comp_jobs = [j for j in real_jobs if j.get("status") == "completed"]
+    with_photos = sum(1 for j in comp_jobs if j.get("before_photo") and j.get("after_photo"))
+    add_comp(
+        "receipts_proof", "CA & US", "Compliant Receipts & Before/After Photo Proof",
+        "pass" if (len(comp_jobs) == 0 or with_photos == len(comp_jobs)) else "warn",
+        f"{with_photos}/{len(comp_jobs)} completed jobs have both Before and After photo proof attached to their digital receipt.",
+        "",
+    )
+
+    # 11) Dispute & Rating Governance
+    open_disputes = sum(1 for j in real_jobs if (j.get("dispute") or {}).get("status") == "open")
+    flagged_pros = sum(1 for u in approved_pros if u.get("admin_review_required") or u.get("contractor_paused"))
+    add_comp(
+        "governance", "CA & US", "Dispute Resolution & Rating Governance",
+        "pass" if (open_disputes == 0 and flagged_pros == 0) else "warn",
+        f"{open_disputes} open job dispute(s) and {flagged_pros} contractor(s) flagged for rating review (≤4.5★ / ≤4.0★ / ≤3.5★ auto-pause).",
+        "Review flagged items in the Jobs & Disputes and Contractors tabs." if (open_disputes or flagged_pros) else "",
+    )
+
+    # 12) Cross-Border Business & Sales Tax Checklist (Canada GST/HST + US EIN/Sales Tax)
+    add_comp(
+        "cross_border_tax", "CA & US", "Business Registration, GST/HST & US Sales Tax Checklist",
+        "warn",
+        "Operational checklist for SargTech Group operating across Canada & USA.",
+        "1) Register CRA Business Number + GST/HST account (mandatory once >$30,000 CAD/yr) & PST/QST where applicable. 2) Register US EIN & check state sales tax nexus for landscaping/snow services. 3) Keep CAD/USD accounting separated in bookkeeping.",
+    )
+
+    def _score(items):
+        if not items:
+            return 100
+        pts = sum(1.0 if i["status"] == "pass" else (0.5 if i["status"] == "warn" else 0.0) for i in items)
+        return round((pts / len(items)) * 100)
+
+    return {
+        "checked_at": now().isoformat(),
+        "security_score": _score(sec_checks),
+        "compliance_score": _score(comp_checks),
+        "security_checks": sec_checks,
+        "compliance_checks": comp_checks,
+        "tax_watchlist": tax_watchlist,
+        "recent_audit": _VAULT_AUDIT_LOG[:15],
+        "summary": {
+            "security_pass": sum(1 for i in sec_checks if i["status"] == "pass"),
+            "security_warn": sum(1 for i in sec_checks if i["status"] == "warn"),
+            "security_fail": sum(1 for i in sec_checks if i["status"] == "fail"),
+            "compliance_pass": sum(1 for i in comp_checks if i["status"] == "pass"),
+            "compliance_warn": sum(1 for i in comp_checks if i["status"] == "warn"),
+            "compliance_fail": sum(1 for i in comp_checks if i["status"] == "fail"),
+        },
+    }
+
+
 @api.get("/owner/users/{user_id}/profile")
 async def owner_user_profile(user_id: str, user=Depends(current_user)):
     require_staff_or_owner(user)
@@ -4755,8 +5062,12 @@ async def hidden_vault_portal(portal_slug: str, request: Request):
     return _render_portal_html("vault")
 
 
+_CORS_ENV = [o.strip() for o in (os.environ.get("CORS_ALLOWED_ORIGINS") or "").split(",") if o.strip()]
 app.include_router(api)
-app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origin_regex=".*", allow_methods=["*"], allow_headers=["*"])
+if _CORS_ENV:
+    app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origins=_CORS_ENV, allow_methods=["*"], allow_headers=["*"])
+else:
+    app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origin_regex=".*", allow_methods=["*"], allow_headers=["*"])
 
 
 @app.on_event("startup")

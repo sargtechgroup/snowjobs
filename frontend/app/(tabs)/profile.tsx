@@ -113,6 +113,12 @@ export default function Profile() {
           <View style={{ flex: 1 }}>
             <Text style={styles.name} testID="profile-name">{user?.name}</Text>
             <Text style={styles.email}>{user?.email}</Text>
+            {isPro && user?.is_insured ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 }}>
+                <Ionicons name="shield-checkmark" size={14} color={colors.brandPrimary} />
+                <Text style={[styles.email, { color: colors.brandPrimary, fontFamily: font.bold }]}>Insured contractor</Text>
+              </View>
+            ) : null}
             <View style={styles.role}>
               <Text style={styles.roleText} testID="profile-role">{isPro ? "Contractor" : "Client"}{isSubscribed ? " · Plus" : ""}</Text>
             </View>

@@ -214,6 +214,7 @@ def public_user(u: dict) -> dict:
     return {k: u.get(k) for k in ("user_id", "email", "name", "picture", "role", "payouts_enabled", "vetting_status", "card")} | {
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "is_owner": bool(u.get("is_owner")),
+        "is_insured": bool((u.get("vetting") or {}).get("coi_photo")),
         "rating": u.get("rating", 5.0), "rating_count": u.get("rating_count", 0),
         "client_rating": u.get("client_rating", 5.0), "posting_paused": bool(u.get("posting_paused")),
         "contractor_ack": bool(u.get("independent_contractor_ack_at")),
@@ -1682,38 +1683,231 @@ async def complete_job(job_id: str, request: Request, user=Depends(current_user)
     return job
 
 
-# ---------------------------------------------------------------- email receipt
+# ---------------------------------------------------------------- compliant receipts (Uber / Skip / Lyft style)
+def _build_receipt_data(job: dict, client_user: Optional[dict], contractor_user: Optional[dict], viewer: str) -> dict:
+    """Build a tax/payment-compliant receipt dict. viewer is 'customer', 'contractor', or 'owner'."""
+    issued_at = job.get("completed_at") or job.get("updated_at") or job.get("created_at") or now().isoformat()
+    year = str(issued_at)[:4]
+    receipt_no = f"YH-{year}-{job['id'][-6:].upper()}"
+
+    est_lines = list((job.get("estimate") or {}).get("lines") or [])
+    est_total = round2((job.get("estimate") or {}).get("total", job.get("price", 0)))
+    final_price = round2(job.get("price", est_total))
+    diff = round2(final_price - est_total)
+    if abs(diff) >= 0.01:
+        est_lines.append({"label": "Approved price adjustment", "amount": diff})
+
+    tax_rate = float(os.environ.get("TAX_RATE") or 0)
+    if tax_rate > 0:
+        subtotal = round2(final_price / (1 + tax_rate))
+        tax_amount = round2(final_price - subtotal)
+    else:
+        subtotal = final_price
+        tax_amount = 0.0
+
+    pis = job.get("payment_intents") or []
+    last_pi = pis[-1] if pis else None
+    payment_ref = (f"{last_pi[:7]}...{last_pi[-4:]}" if isinstance(last_pi, str) and len(last_pi) > 12 else last_pi)
+    charged = bool(pis) or job.get("status") in ("accepted", "in_progress", "completed", "paid")
+    if job.get("status") == "cancelled":
+        payment_status = "Refunded" if pis else "Cancelled"
+    else:
+        payment_status = "Paid" if charged else "Pending"
+
+    card = (client_user or {}).get("card") or {}
+    payment_method = (
+        f"{str(card.get('brand') or 'Card').title()} •••• {card.get('last4')}"
+        if card.get("last4")
+        else ("Card on file" if charged else "Unpaid")
+    )
+    contractor_insured = bool(((contractor_user or {}).get("vetting") or {}).get("coi_photo"))
+    tax_id = (os.environ.get("BUSINESS_TAX_ID") or "").strip() or None
+
+    data = {
+        "receipt_number": receipt_no,
+        "job_id": job["id"],
+        "issued_at": issued_at,
+        "completed_at": job.get("completed_at"),
+        "scheduled_for": job.get("scheduled_for"),
+        "status": job.get("status"),
+        "payment_status": payment_status,
+        "merchant": {
+            "name": EMAIL_FROM_NAME,
+            "operator": "SargTech Group",
+            "tax_id": tax_id,
+        },
+        "service_label": job.get("service_label") or "Yard service",
+        "sqft": job.get("sqft"),
+        "address": job.get("address") or "",
+        "customer_name": job.get("customer_name") or (client_user or {}).get("name") or "Client",
+        "contractor_name": job.get("contractor_name") or (contractor_user or {}).get("name") or "Independent Contractor",
+        "contractor_insured": contractor_insured,
+        "lines": est_lines,
+        "subtotal": subtotal,
+        "tax_amount": tax_amount,
+        "total": final_price,
+        "payment_ref": payment_ref,
+        "before_photo": job.get("before_photo"),
+        "after_photo": job.get("after_photo"),
+        "viewer": viewer,
+        "legal_notice": (
+            "Issued by YardHero (SargTech Group) on behalf of the independent service provider. "
+            "Retain this receipt for your personal, tax, and expense records."
+        ),
+    }
+    if viewer in ("customer", "owner"):
+        data["payment_method"] = payment_method
+    if viewer in ("contractor", "owner"):
+        data["contractor_payout"] = round2(job.get("contractor_share", 0))
+        data["payout_status"] = job.get("payout_status") or "held"
+    if viewer == "owner":
+        data["platform_fee"] = round2(job.get("platform_fee", 0))
+    return data
+
+
+def _render_receipt_html(rec: dict, photo_urls: dict[str, Optional[str]], printable: bool = False) -> str:
+    def _fmt_amt(v: float) -> str:
+        return f"-${abs(v):.2f}" if v < 0 else f"${v:.2f}"
+
+    rows = "".join(
+        f'<tr><td style="padding:7px 0;color:#2c352d">{escape(str(ln["label"]))}</td>'
+        f'<td align="right" style="padding:7px 0;font-weight:600">{_fmt_amt(ln["amount"])}</td></tr>'
+        for ln in rec["lines"]
+    )
+    tax_row = (
+        f'<tr><td style="padding:6px 0;color:#5b635b">Tax</td><td align="right" style="padding:6px 0">${rec["tax_amount"]:.2f}</td></tr>'
+        if rec["tax_amount"] > 0
+        else '<tr><td style="padding:6px 0;color:#5b635b">Tax</td><td align="right" style="padding:6px 0;color:#5b635b">$0.00</td></tr>'
+    )
+    total_label = "Your payout" if rec["viewer"] == "contractor" else "Total charged"
+    total_val = rec.get("contractor_payout", rec["total"]) if rec["viewer"] == "contractor" else rec["total"]
+    insured_badge = (
+        ' <span style="display:inline-block;background:#E6F4EA;color:#1E6B38;font-size:11px;font-weight:700;'
+        'padding:2px 8px;border-radius:99px;margin-left:6px">Insured</span>'
+        if rec.get("contractor_insured") else ""
+    )
+    tax_id_line = f' · Tax ID: {escape(rec["merchant"]["tax_id"])}' if rec["merchant"].get("tax_id") else ""
+    pay_line = ""
+    if rec.get("payment_method"):
+        ref_part = f' · Ref {escape(rec["payment_ref"])}' if rec.get("payment_ref") else ""
+        pay_line = f'<div style="margin-top:12px;padding:12px 14px;background:#F7F7F5;border-radius:10px;font-size:13px;color:#333"><strong>Payment:</strong> {escape(rec["payment_method"])} ({escape(rec["payment_status"])}){ref_part}</div>'
+
+    photos_html = ""
+    if photo_urls.get("before") or photo_urls.get("after"):
+        cells = ""
+        for kind in ("before", "after"):
+            if photo_urls.get(kind):
+                cells += (
+                    f'<td width="50%" style="padding:4px;font-size:12px;color:#687169">{kind.title()}<br>'
+                    f'<img src="{escape(photo_urls[kind])}" width="260" alt="{kind} photo" '
+                    f'style="width:100%;max-width:260px;border-radius:8px;margin-top:4px"></td>'
+                )
+        photos_html = f'<table role="presentation" width="100%" style="margin-top:16px"><tr>{cells}</tr></table>'
+
+    print_btn = (
+        '<div class="no-print" style="text-align:right;margin-bottom:14px">'
+        '<button onclick="window.print()" style="background:#2F5233;color:#fff;border:none;padding:10px 18px;'
+        'border-radius:8px;font-weight:700;cursor:pointer;font-size:14px">Print / Save PDF</button></div>'
+        if printable else ""
+    )
+    style_block = (
+        '<style>@media print{.no-print{display:none!important}body{background:#fff!important}}</style>'
+        if printable else ""
+    )
+    sqft_part = f' · {rec["sqft"]} sq ft' if rec.get("sqft") else ""
+    return (
+        f'<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<title>Receipt {escape(rec["receipt_number"])} — YardHero</title>{style_block}</head>'
+        f'<body style="margin:0;background:#F7F7F5;font-family:-apple-system,BlinkMacSystemFont,Arial,sans-serif;color:#111812">'
+        f'<table role="presentation" width="100%" style="max-width:600px;margin:20px auto;background:#fff;border:1px solid #E2E6E2;border-radius:14px">'
+        f'<tr><td style="padding:28px">{print_btn}'
+        f'<div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #2F5233;padding-bottom:16px">'
+        f'<div><div style="font-size:22px;font-weight:800;color:#2F5233">YardHero</div>'
+        f'<div style="font-size:12px;color:#5b635b">{escape(rec["merchant"]["operator"])}{tax_id_line}</div></div>'
+        f'<div style="text-align:right"><div style="font-size:12px;color:#5b635b">RECEIPT</div>'
+        f'<div style="font-size:14px;font-weight:700">{escape(rec["receipt_number"])}</div>'
+        f'<div style="font-size:12px;color:#5b635b">{escape(str(rec["issued_at"])[:10])}</div></div></div>'
+        f'<div style="padding:20px 0 12px"><div style="font-size:13px;color:#5b635b">{escape(total_label)}</div>'
+        f'<div style="font-size:34px;font-weight:800;color:#111812">${total_val:.2f}</div>'
+        f'<div style="font-size:14px;color:#2c352d;margin-top:6px"><strong>{escape(rec["service_label"])}</strong>'
+        f'{sqft_part}<br>'
+        f'<span style="color:#5b635b">{escape(rec["address"])}</span><br>'
+        f'<span style="color:#5b635b">Provider: {escape(rec["contractor_name"])}</span>{insured_badge}</div></div>'
+        f'<table role="presentation" width="100%" style="margin-top:10px;border-top:1px solid #E2E6E2;padding-top:10px;font-size:14px">'
+        f'{rows if rec["viewer"] != "contractor" else ""}'
+        f'{tax_row if rec["viewer"] != "contractor" else ""}'
+        f'<tr><td style="padding:10px 0 4px;border-top:1px solid #E2E6E2"><strong>{escape(total_label)}</strong></td>'
+        f'<td align="right" style="padding:10px 0 4px;border-top:1px solid #E2E6E2"><strong>${total_val:.2f}</strong></td></tr>'
+        f'</table>{pay_line}{photos_html}'
+        f'<p style="margin-top:20px;padding-top:14px;border-top:1px solid #E2E6E2;font-size:12px;color:#687169;line-height:1.5">'
+        f'{escape(rec["legal_notice"])} We never ask for your password or card details by email.</p>'
+        f'</td></tr></table></body></html>'
+    )
+
+
 async def send_receipt(job_id: str, base: str) -> None:
-    """Email the client a receipt with the before & after photos. Never blocks or fails the job."""
+    """Email the client a compliant Uber/Skip-style receipt with before & after photos. Never blocks job completion."""
     try:
         job = await db.jobs.find_one({"id": job_id}, {"_id": 0})
         client_user = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
-        photo = lambda kind: (  # noqa: E731
-            f'<td width="50%" style="padding:4px;font-size:12px;color:#687169">{kind.title()}<br>'
-            f'<img src="{base}/api/receipts/{job["receipt_token"]}/{kind}" width="260" alt="{kind} photo" '
-            f'style="width:100%;max-width:260px;border-radius:8px"></td>')
-        lines = "".join(f'<tr><td style="padding:4px 0">{escape(ln["label"])}</td>'
-                        f'<td align="right">${ln["amount"]:.2f}</td></tr>' for ln in job["estimate"]["lines"])
-        html = (
-            '<table role="presentation" width="100%" style="max-width:560px;margin:0 auto;font-family:Arial,sans-serif;'
-            'color:#111812"><tr><td style="padding:24px">'
-            f'<h2 style="margin:0 0 4px;color:#2F5233">Your {escape(job["service_label"])} is done</h2>'
-            f'<p style="margin:0 0 16px;color:#687169">{escape(job["address"])}<br>'
-            f'Completed {escape(job["completed_at"][:10])} by {escape(job.get("contractor_name") or "your contractor")}</p>'
-            f'<table role="presentation" width="100%"><tr>{photo("before")}{photo("after")}</tr></table>'
-            f'<table role="presentation" width="100%" style="margin-top:16px;font-size:14px">{lines}'
-            f'<tr><td style="padding:8px 0;border-top:1px solid #E1E3DF"><strong>Total charged to your card</strong></td>'
-            f'<td align="right" style="border-top:1px solid #E1E3DF"><strong>${job["price"]:.2f}</strong></td></tr></table>'
-            f'<p style="margin-top:16px">Open {escape(EMAIL_FROM_NAME)} to rate the work.</p>'
-            f'<p style="font-size:12px;color:#888">Sent by {escape(EMAIL_FROM_NAME)}. We never ask for your password or '
-            f'card details by email.</p></td></tr></table>')
-        await send_email(to=[client_user["email"]], subject=f"Your {EMAIL_FROM_NAME} receipt: {job['service_label']}",
-                         html=html, idempotency_key=f"receipt-{job_id}")
+        contractor_user = await db.users.find_one({"user_id": job.get("contractor_id")}, {"_id": 0}) if job.get("contractor_id") else None
+        rec = _build_receipt_data(job, client_user, contractor_user, viewer="customer")
+        photo_urls = {
+            "before": f'{base}/api/receipts/{job["receipt_token"]}/before' if job.get("before_photo") else None,
+            "after": f'{base}/api/receipts/{job["receipt_token"]}/after' if job.get("after_photo") else None,
+        }
+        html = _render_receipt_html(rec, photo_urls, printable=False)
+        await send_email(
+            to=[client_user["email"]],
+            subject=f"Your {EMAIL_FROM_NAME} receipt ({rec['receipt_number']}): {job['service_label']}",
+            html=html,
+            idempotency_key=f"receipt-{job_id}",
+        )
         state = "sent"
     except Exception as exc:  # noqa: BLE001 - a receipt problem must never break job completion
         logger.warning("receipt for job %s not sent: %s", job_id, getattr(exc, "detail", exc))
         state = "failed"
     await db.jobs.update_one({"id": job_id}, {"$set": {"receipt_status": state}})
+
+
+@api.get("/jobs/{job_id}/receipt")
+async def job_receipt_json(job_id: str, user=Depends(current_user)):
+    job = await get_job(job_id)
+    if user["id"] == job["customer_id"]:
+        viewer = "customer"
+    elif user["id"] == job.get("contractor_id"):
+        viewer = "contractor"
+    elif user.get("is_owner"):
+        viewer = "owner"
+    else:
+        raise HTTPException(404, "Job not found")
+    client_user = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
+    contractor_user = await db.users.find_one({"user_id": job.get("contractor_id")}, {"_id": 0}) if job.get("contractor_id") else None
+    return _build_receipt_data(job, client_user, contractor_user, viewer=viewer)
+
+
+@api.get("/jobs/{job_id}/receipt/html", response_class=HTMLResponse)
+async def job_receipt_html(job_id: str, request: Request, authorization: str = Header(None), auth: str = Query(None)):
+    tok = authorization or (f"Bearer {auth}" if auth else None)
+    user = await user_from_auth(tok, request.cookies.get("session_token"))
+    job = await get_job(job_id)
+    if user["id"] == job["customer_id"]:
+        viewer = "customer"
+    elif user["id"] == job.get("contractor_id"):
+        viewer = "contractor"
+    elif user.get("is_owner"):
+        viewer = "owner"
+    else:
+        raise HTTPException(404, "Job not found")
+    client_user = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
+    contractor_user = await db.users.find_one({"user_id": job.get("contractor_id")}, {"_id": 0}) if job.get("contractor_id") else None
+    rec = _build_receipt_data(job, client_user, contractor_user, viewer=viewer)
+    raw_tok = auth or (authorization[7:] if authorization and authorization.startswith("Bearer ") else "")
+    photo_urls = {
+        "before": f"/api/files/{job['before_photo']['path']}?auth={quote(raw_tok, safe='')}" if job.get("before_photo") else None,
+        "after": f"/api/files/{job['after_photo']['path']}?auth={quote(raw_tok, safe='')}" if job.get("after_photo") else None,
+    }
+    return HTMLResponse(_render_receipt_html(rec, photo_urls, printable=True))
 
 
 @api.get("/receipts/{token}/{kind}")

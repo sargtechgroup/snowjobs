@@ -62,6 +62,7 @@ export type User = {
   payouts_enabled?: boolean;
   payout_account_connected?: boolean;
   is_owner?: boolean;
+  is_insured?: boolean;
   contractor_ack?: boolean;
   has_card?: boolean;
   card?: { brand: string; last4: string } | null;

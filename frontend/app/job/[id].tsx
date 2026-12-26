@@ -363,6 +363,10 @@ export default function JobDetail() {
           </View>
         ) : null}
 
+        {charged ? (
+          <Button testID="view-receipt-button" title="View receipt" icon="receipt-outline" variant="secondary" onPress={() => router.push(`/receipt/${job.id}`)} />
+        ) : null}
+
         {isCustomer && ["open", "accepted"].includes(job.status) ? (
           <Button testID="cancel-job-button" title={job.status === "accepted" ? "Cancel job & refund" : "Cancel job"} variant="ghost" loading={busy === "cancel"} onPress={() => run("cancel", post("cancel"), "Job cancelled")} />
         ) : null}

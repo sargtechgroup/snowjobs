@@ -1519,7 +1519,8 @@ AUTO_SURGE_DEFAULT = {
     "ai_enabled": True,
     "mode": "both",
     "interval_minutes": 15,
-    "min_inches": 4.0,
+    "min_cm": 1.0,
+    "min_inches": 0.4,
     "multiplier": 1.5,
     "max_multiplier": 2.5,
     "hours": 12,
@@ -1545,32 +1546,48 @@ async def auto_surge_settings() -> dict:
 
 
 async def auto_surge_check(force: bool = False) -> dict:
-    """AI Auto-Surge evaluation (runs every `interval_minutes`, default 15 min, or on-demand).
-    Evaluates snowfall depth, WMO storm warnings, wind gusts, and live open-job demand."""
+    """AI Auto-Surge evaluation (runs every `interval_minutes`, default 15 min, or immediately on save).
+    - Scans all Canada & USA hubs + active job areas in batches.
+    - Automatically creates/updates surge circles for every city >= min_cm (e.g. 1 cm) or with a storm warning.
+    - Automatically REMOVES any AI-created surge circle and turns off AI global surge once snowfall/warnings clear."""
     cfg = await auto_surge_settings()
     if not force and not cfg["enabled"]:
         return {"triggered": False, "reason": "AI Auto-Surge is disabled"}
 
-    q = {"lat": {"$ne": None}, **LIVE}
-    spots = (
-        await db.jobs.find({**q, "is_demo": {"$ne": True}}, {"_id": 0, "lat": 1, "lng": 1}).sort("created_at", -1).to_list(5)
-        or await db.jobs.find(q, {"_id": 0, "lat": 1, "lng": 1}).sort("created_at", -1).to_list(5)
-        or [{"lat": h["lat"], "lng": h["lng"]} for h in FORECAST_HUBS[:3]]
-    )
+    min_cm = float(cfg.get("min_cm") if cfg.get("min_cm") is not None else (float(cfg.get("min_inches") or 1.0) * 2.54))
+    mode = cfg.get("mode") or "both"
+    base_m = float(cfg.get("multiplier") or 1.5)
+    max_m = max(base_m, float(cfg.get("max_multiplier") or 2.5))
+    hours = int(cfg.get("hours") or 12)
+    ai_on = cfg.get("ai_enabled", True)
 
-    worst_in = 0.0
+    points = list(FORECAST_HUBS)
+    recent_jobs = await db.jobs.find({"lat": {"$ne": None}, **LIVE}, {"_id": 0, "lat": 1, "lng": 1, "address": 1}).sort("created_at", -1).to_list(30)
+    for j in recent_jobs:
+        lat, lng = float(j["lat"]), float(j["lng"])
+        if not any(_haversine_km(lat, lng, p["lat"], p["lng"]) < 25 for p in points):
+            points.append({"name": (j.get("address") or "Active Job Area")[:40], "lat": lat, "lng": lng})
+
+    open_jobs = await db.jobs.find({"status": "open", **LIVE}, {"_id": 0, "id": 1}).to_list(200)
+    approved_pros = await db.users.find({"vetting_status": "approved"}, {"_id": 0, "user_id": 1}).to_list(200)
+    demand_ratio = len(open_jobs) / max(1, len(approved_pros))
+
+    active_city_ids: set[str] = set()
+    worst_cm = 0.0
     max_gust_kmh = 0.0
-    storm_warning = False
-    storm_label = ""
+    any_storm = False
+    top_storm_label = ""
+    top_mult = 1.0
 
-    async with httpx.AsyncClient(timeout=10) as c:
-        for sp in spots:
+    async with httpx.AsyncClient(timeout=15) as c:
+        for i in range(0, len(points), 40):
+            batch = points[i:i + 40]
             try:
                 r = await c.get(
                     "https://api.open-meteo.com/v1/forecast",
                     params={
-                        "latitude": sp["lat"],
-                        "longitude": sp["lng"],
+                        "latitude": ",".join(str(p["lat"]) for p in batch),
+                        "longitude": ",".join(str(p["lng"]) for p in batch),
                         "daily": "snowfall_sum,weather_code,wind_gusts_10m_max",
                         "current": "snowfall,weather_code,wind_gusts_10m",
                         "forecast_days": 1,
@@ -1580,91 +1597,130 @@ async def auto_surge_check(force: bool = False) -> dict:
                 if r.status_code != 200:
                     continue
                 payload = r.json()
-                daily = payload.get("daily") or {}
-                curr = payload.get("current") or {}
-                snow_cm = float((daily.get("snowfall_sum") or [0])[0] or 0)
-                worst_in = max(worst_in, snow_cm / 2.54)
-                gust = max(float((daily.get("wind_gusts_10m_max") or [0])[0] or 0), float(curr.get("wind_gusts_10m") or 0))
-                max_gust_kmh = max(max_gust_kmh, gust)
-                for code in [curr.get("weather_code"), (daily.get("weather_code") or [None])[0]]:
-                    if code in STORM_WMO_CODES:
-                        storm_warning = True
-                        storm_label = STORM_WMO_CODES[code]
-                if gust >= 55 and snow_cm >= 2.0:
-                    storm_warning = True
-                    storm_label = storm_label or f"Blizzard gusts ({round(gust)} km/h)"
+                items = payload if isinstance(payload, list) else [payload]
+                for p, item in zip(batch, items):
+                    daily = item.get("daily") or {}
+                    curr = item.get("current") or {}
+                    snow_cm = round2(float((daily.get("snowfall_sum") or [0])[0] or 0))
+                    gust = max(float((daily.get("wind_gusts_10m_max") or [0])[0] or 0), float(curr.get("wind_gusts_10m") or 0))
+                    codes = [curr.get("weather_code"), (daily.get("weather_code") or [None])[0]]
+                    storm_label = next((STORM_WMO_CODES[cd] for cd in codes if cd in STORM_WMO_CODES), "")
+                    if not storm_label and gust >= 55 and snow_cm >= 1.0:
+                        storm_label = f"Blizzard gusts ({round(gust)} km/h)"
+                    has_storm = bool(storm_label)
+
+                    worst_cm = max(worst_cm, snow_cm)
+                    max_gust_kmh = max(max_gust_kmh, gust)
+                    if has_storm:
+                        any_storm = True
+                        top_storm_label = top_storm_label or storm_label
+
+                    snow_hit = snow_cm >= min_cm
+                    city_triggers = (
+                        snow_hit if mode == "snowfall"
+                        else has_storm if mode == "storm_warning"
+                        else (snow_hit or has_storm)
+                    )
+                    if not city_triggers:
+                        continue
+
+                    if ai_on:
+                        ai_m = base_m
+                        if snow_cm >= 25:
+                            ai_m = max(ai_m, 2.25)
+                        elif snow_cm >= 15:
+                            ai_m = max(ai_m, 2.0)
+                        elif snow_cm >= 8:
+                            ai_m = max(ai_m, 1.75)
+                        if has_storm:
+                            ai_m += 0.25
+                        if demand_ratio >= 1.5:
+                            ai_m += 0.25
+                        elif demand_ratio >= 0.8:
+                            ai_m += 0.15
+                        city_mult = round(min(max_m, max(1.05, ai_m)) * 20) / 20
+                    else:
+                        city_mult = round(base_m, 2)
+
+                    top_mult = max(top_mult, city_mult)
+                    slug = "".join(ch if ch.isalnum() else "_" for ch in p["name"].lower())[:28]
+                    zone_id = f"ai_{slug}"
+                    active_city_ids.add(zone_id)
+                    reason_parts = []
+                    if snow_hit:
+                        reason_parts.append(f"{snow_cm:.1f} cm snow")
+                    if has_storm:
+                        reason_parts.append(storm_label)
+                    await db.surge_zones.update_one(
+                        {"id": zone_id},
+                        {"$set": {
+                            "id": zone_id,
+                            "name": p["name"],
+                            "lat": round(p["lat"], 6),
+                            "lng": round(p["lng"], 6),
+                            "radius_km": 18.0,
+                            "multiplier": city_mult,
+                            "reason": "AI Auto-Surge: " + ", ".join(reason_parts),
+                            "expires_at": (now() + timedelta(hours=hours)).isoformat(),
+                            "source": "ai_auto",
+                            "auto": True,
+                            "updated_at": now().isoformat(),
+                        }},
+                        upsert=True,
+                    )
             except Exception as exc:  # noqa: BLE001
-                logger.warning("ai surge weather check failed: %s", exc)
+                logger.warning("ai surge batch check failed: %s", exc)
 
-    open_jobs = await db.jobs.find({"status": "open", **LIVE}, {"_id": 0, "id": 1}).to_list(200)
-    approved_pros = await db.users.find({"vetting_status": "approved"}, {"_id": 0, "user_id": 1}).to_list(200)
-    demand_ratio = len(open_jobs) / max(1, len(approved_pros))
+    # Automatically REMOVE any AI surge circles whose snowfall dropped below min_cm and storm warnings cleared!
+    existing_ai = await db.surge_zones.find({"source": "ai_auto"}, {"_id": 0, "id": 1}).to_list(300)
+    removed_count = 0
+    for z in existing_ai:
+        if z["id"] not in active_city_ids:
+            await db.surge_zones.delete_one({"id": z["id"]})
+            removed_count += 1
 
-    mode = cfg.get("mode") or "both"
-    snow_hit = worst_in >= float(cfg.get("min_inches") or 4.0)
-    should_trigger = (
-        snow_hit if mode == "snowfall"
-        else storm_warning if mode == "storm_warning"
-        else (snow_hit or storm_warning)
-    )
-
-    chosen_mult = 1.0
+    should_trigger = len(active_city_ids) > 0
     if should_trigger:
-        base_m = float(cfg.get("multiplier") or 1.5)
-        max_m = max(base_m, float(cfg.get("max_multiplier") or 2.5))
-        if cfg.get("ai_enabled", True):
-            ai_m = base_m
-            if worst_in >= 12:
-                ai_m = max(ai_m, 2.25)
-            elif worst_in >= 8:
-                ai_m = max(ai_m, 2.0)
-            elif worst_in >= 6:
-                ai_m = max(ai_m, 1.75)
-            if storm_warning:
-                ai_m += 0.25
-            if demand_ratio >= 1.5:
-                ai_m += 0.25
-            elif demand_ratio >= 0.8:
-                ai_m += 0.15
-            chosen_mult = round(min(max_m, max(1.05, ai_m)) * 20) / 20  # nearest 0.05
-        else:
-            chosen_mult = round(base_m, 2)
-
-        parts = []
-        if snow_hit:
-            parts.append(f'{worst_in:.1f}" snow forecast')
-        if storm_warning:
-            parts.append(storm_label or "Storm warning")
-        if demand_ratio >= 0.8:
-            parts.append(f"{len(open_jobs)} open jobs")
-        reason = f"AI activated ×{chosen_mult:.2f} surge ({', '.join(parts)})"
+        reason = f"AI active on {len(active_city_ids)} area(s) (up to ×{top_mult:.2f}, max {worst_cm:.1f} cm snow; {removed_count} cleared)"
         doc = {
             "key": "surge",
-            "multiplier": chosen_mult,
-            "note": reason[:120],
-            "until": (now() + timedelta(hours=int(cfg.get("hours") or 12))).isoformat(),
+            "multiplier": top_mult,
+            "note": f"AI Surge: {len(active_city_ids)} storm/snow area(s) ≥ {min_cm:.1f} cm",
+            "until": (now() + timedelta(hours=hours)).isoformat(),
             "set_by": "ai_auto",
             "set_at": now().isoformat(),
         }
         await db.settings.update_one({"key": "surge"}, {"$set": doc}, upsert=True)
     else:
-        reason = f'No surge triggered ({worst_in:.1f}" snow, storm warning: {"Yes" if storm_warning else "No"}, mode: {mode})'
+        # Automatically remove AI global surge when all warnings & snowfall clear (never overrides manual admin surge).
+        cur_surge = await db.settings.find_one({"key": "surge"}, {"_id": 0}) or {}
+        if cur_surge.get("set_by") in ("ai_auto", "auto") and float(cur_surge.get("multiplier") or 1) > 1:
+            await db.settings.update_one(
+                {"key": "surge"},
+                {"$set": {"key": "surge", "multiplier": 1.0, "note": "Cleared automatically — warnings & snowfall ended",
+                          "until": now().isoformat(), "set_by": "ai_auto", "set_at": now().isoformat()}},
+                upsert=True,
+            )
+        reason = f"All clear (< {min_cm:.1f} cm snow, no storm warnings) — AI surge auto-removed ({removed_count} zone(s) cleared)"
 
     run_record = {
         "at": now().isoformat(),
-        "snow_in": round(worst_in, 1),
+        "snow_cm": round(worst_cm, 1),
+        "snow_in": round(worst_cm / 2.54, 1),
         "max_gust_kmh": round(max_gust_kmh, 1),
-        "storm_warning": storm_warning,
-        "storm_label": storm_label or None,
+        "storm_warning": any_storm,
+        "storm_label": top_storm_label or None,
+        "active_zones": len(active_city_ids),
+        "removed_zones": removed_count,
         "open_jobs": len(open_jobs),
         "mode": mode,
         "triggered": should_trigger,
-        "decision_multiplier": chosen_mult,
+        "decision_multiplier": top_mult if should_trigger else 1.0,
         "reason": reason,
     }
     await db.settings.update_one(
         {"key": "auto_surge"},
-        {"$set": {"key": "auto_surge", "last_day": now().date().isoformat(), "last_inches": round(worst_in, 1), "last_ai_run": run_record}},
+        {"$set": {"key": "auto_surge", "last_day": now().date().isoformat(), "last_inches": round(worst_cm / 2.54, 1), "last_ai_run": run_record}},
         upsert=True,
     )
     logger.info("AI surge check: %s", reason)
@@ -3133,7 +3189,8 @@ class AutoSurgeIn(BaseModel):
     ai_enabled: bool = True
     mode: Literal["snowfall", "storm_warning", "both"] = "both"
     interval_minutes: int = Field(default=15, ge=5, le=180)
-    min_inches: float = Field(default=4.0, ge=0.5, le=36)
+    min_cm: Optional[float] = Field(default=None, ge=0.1, le=100)
+    min_inches: Optional[float] = Field(default=None, ge=0.1, le=36)
     multiplier: float = Field(default=1.5, gt=1, le=3)
     max_multiplier: float = Field(default=2.5, gt=1, le=3)
     hours: int = Field(default=12, ge=1, le=72)
@@ -3142,8 +3199,23 @@ class AutoSurgeIn(BaseModel):
 @api.post("/owner/auto-surge")
 async def set_auto_surge(body: AutoSurgeIn, user=Depends(current_user)):
     require_owner(user)
-    await db.settings.update_one({"key": "auto_surge"}, {"$set": {"key": "auto_surge", **body.model_dump(),
-                                                                  "updated_by": user["id"]}}, upsert=True)
+    data = body.model_dump()
+    if data["min_cm"] is not None:
+        data["min_inches"] = round(data["min_cm"] / 2.54, 2)
+    elif data["min_inches"] is not None:
+        data["min_cm"] = round(data["min_inches"] * 2.54, 2)
+    else:
+        data["min_cm"] = 1.0
+        data["min_inches"] = 0.4
+    await db.settings.update_one({"key": "auto_surge"}, {"$set": {"key": "auto_surge", **data, "updated_by": user["id"]}}, upsert=True)
+    # Immediately apply/clear surges when saved so >= min_cm areas activate right away!
+    if body.enabled:
+        await auto_surge_check(force=False)
+    else:
+        # Remove AI surge zones when auto-surge is turned off.
+        existing_ai = await db.surge_zones.find({"source": "ai_auto"}, {"_id": 0, "id": 1}).to_list(300)
+        for z in existing_ai:
+            await db.surge_zones.delete_one({"id": z["id"]})
     return await auto_surge_settings()
 
 

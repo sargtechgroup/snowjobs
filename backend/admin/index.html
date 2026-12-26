@@ -835,8 +835,8 @@
               <input id="autoSurgeInterval" type="number" step="5" min="5" max="180" value="15" />
             </div>
             <div>
-              <label class="field-label" for="autoSurgeInches">Min snowfall (inches)</label>
-              <input id="autoSurgeInches" type="number" step="0.5" min="0.5" max="36" value="4" />
+              <label class="field-label" for="autoSurgeCm">Min snowfall (cm — ≥ applies surge)</label>
+              <input id="autoSurgeCm" type="number" step="0.5" min="0.5" max="100" value="1" />
             </div>
             <div>
               <label class="field-label" for="autoSurgeMult">Base Multiplier (×)</label>
@@ -1856,7 +1856,7 @@
         if ($("autoSurgeAi")) $("autoSurgeAi").checked = as.ai_enabled !== false;
         if ($("autoSurgeMode")) $("autoSurgeMode").value = as.mode || "both";
         if ($("autoSurgeInterval")) $("autoSurgeInterval").value = as.interval_minutes ?? 15;
-        $("autoSurgeInches").value = as.min_inches ?? 4;
+        if ($("autoSurgeCm")) $("autoSurgeCm").value = as.min_cm ?? Math.round((as.min_inches ?? 0.4) * 2.54 * 10) / 10;
         $("autoSurgeMult").value = as.multiplier ?? 1.5;
         if ($("autoSurgeMaxMult")) $("autoSurgeMaxMult").value = as.max_multiplier ?? 2.5;
         $("autoSurgeHours").value = as.hours ?? 12;
@@ -1925,15 +1925,15 @@
         const ai_enabled = $("autoSurgeAi").checked;
         const mode = $("autoSurgeMode").value;
         const interval_minutes = parseInt($("autoSurgeInterval").value, 10) || 15;
-        const min_inches = parseFloat($("autoSurgeInches").value);
+        const min_cm = parseFloat($("autoSurgeCm").value);
         const multiplier = parseFloat($("autoSurgeMult").value);
         const max_multiplier = parseFloat($("autoSurgeMaxMult").value);
         const hours = parseInt($("autoSurgeHours").value, 10);
         await apiFetch("/api/owner/auto-surge", {
           method: "POST",
-          body: JSON.stringify({ enabled, ai_enabled, mode, interval_minutes, min_inches, multiplier, max_multiplier, hours }),
+          body: JSON.stringify({ enabled, ai_enabled, mode, interval_minutes, min_cm, multiplier, max_multiplier, hours }),
         });
-        toast(enabled ? `AI Auto-Surge saved (checks every ${interval_minutes} min)` : "AI Auto-Surge saved (paused)");
+        toast(enabled ? `AI Auto-Surge active for ≥ ${min_cm} cm (updates every ${interval_minutes} min)` : "AI Auto-Surge paused & AI zones cleared");
         await loadDashboard();
       } catch (err) { toast(err.message, true); }
     });

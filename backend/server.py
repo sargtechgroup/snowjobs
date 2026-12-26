@@ -1501,52 +1501,181 @@ async def snow_check() -> int:
     return booked
 
 
-AUTO_SURGE_DEFAULT = {"enabled": False, "min_inches": 6, "multiplier": 1.5, "hours": 12}
+AUTO_SURGE_DEFAULT = {
+    "enabled": False,
+    "ai_enabled": True,
+    "mode": "both",
+    "interval_minutes": 15,
+    "min_inches": 4.0,
+    "multiplier": 1.5,
+    "max_multiplier": 2.5,
+    "hours": 12,
+}
+STORM_WMO_CODES = {
+    66: "Freezing rain",
+    67: "Heavy freezing rain",
+    73: "Moderate snowfall",
+    75: "Heavy snow storm",
+    77: "Snow grains",
+    85: "Snow showers",
+    86: "Heavy snow showers / squalls",
+    95: "Severe thunderstorm",
+    96: "Thunderstorm with hail",
+    99: "Severe storm warning",
+}
 
 
 async def auto_surge_settings() -> dict:
     doc = await db.settings.find_one({"key": "auto_surge"}, {"_id": 0}) or {}
-    return {**AUTO_SURGE_DEFAULT, **{k: doc[k] for k in (*AUTO_SURGE_DEFAULT, "last_day", "last_inches") if k in doc}}
+    keep = (*AUTO_SURGE_DEFAULT, "last_day", "last_inches", "last_ai_run")
+    return {**AUTO_SURGE_DEFAULT, **{k: doc[k] for k in keep if k in doc}}
 
 
-async def auto_surge_check() -> Optional[dict]:
-    """Switch the storm surge on when heavy snow is forecast today where recent snow jobs are.
-    Stays inside the office's limits, never replaces a running surge, and fires at most once a day."""
+async def auto_surge_check(force: bool = False) -> dict:
+    """AI Auto-Surge evaluation (runs every `interval_minutes`, default 15 min, or on-demand).
+    Evaluates snowfall depth, WMO storm warnings, wind gusts, and live open-job demand."""
     cfg = await auto_surge_settings()
-    today = now().date().isoformat()
-    if not cfg["enabled"] or cfg.get("last_day") == today or (await get_pricing())["surge"]:
-        return None
-    q = {"service": "snow", "lat": {"$ne": None}, **LIVE}
-    spots = (await db.jobs.find({**q, "is_demo": {"$ne": True}}, {"_id": 0, "lat": 1, "lng": 1}).sort("created_at", -1).to_list(5)
-             or await db.jobs.find(q, {"_id": 0, "lat": 1, "lng": 1}).sort("created_at", -1).to_list(5))  # sample jobs if no real ones yet
-    worst = 0.0
-    for sp in spots:
+    if not force and not cfg["enabled"]:
+        return {"triggered": False, "reason": "AI Auto-Surge is disabled"}
+
+    q = {"lat": {"$ne": None}, **LIVE}
+    spots = (
+        await db.jobs.find({**q, "is_demo": {"$ne": True}}, {"_id": 0, "lat": 1, "lng": 1}).sort("created_at", -1).to_list(5)
+        or await db.jobs.find(q, {"_id": 0, "lat": 1, "lng": 1}).sort("created_at", -1).to_list(5)
+        or [{"lat": h["lat"], "lng": h["lng"]} for h in FORECAST_HUBS[:3]]
+    )
+
+    worst_in = 0.0
+    max_gust_kmh = 0.0
+    storm_warning = False
+    storm_label = ""
+
+    async with httpx.AsyncClient(timeout=10) as c:
+        for sp in spots:
+            try:
+                r = await c.get(
+                    "https://api.open-meteo.com/v1/forecast",
+                    params={
+                        "latitude": sp["lat"],
+                        "longitude": sp["lng"],
+                        "daily": "snowfall_sum,weather_code,wind_gusts_10m_max",
+                        "current": "snowfall,weather_code,wind_gusts_10m",
+                        "forecast_days": 1,
+                        "timezone": "auto",
+                    },
+                )
+                if r.status_code != 200:
+                    continue
+                payload = r.json()
+                daily = payload.get("daily") or {}
+                curr = payload.get("current") or {}
+                snow_cm = float((daily.get("snowfall_sum") or [0])[0] or 0)
+                worst_in = max(worst_in, snow_cm / 2.54)
+                gust = max(float((daily.get("wind_gusts_10m_max") or [0])[0] or 0), float(curr.get("wind_gusts_10m") or 0))
+                max_gust_kmh = max(max_gust_kmh, gust)
+                for code in [curr.get("weather_code"), (daily.get("weather_code") or [None])[0]]:
+                    if code in STORM_WMO_CODES:
+                        storm_warning = True
+                        storm_label = STORM_WMO_CODES[code]
+                if gust >= 55 and snow_cm >= 2.0:
+                    storm_warning = True
+                    storm_label = storm_label or f"Blizzard gusts ({round(gust)} km/h)"
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("ai surge weather check failed: %s", exc)
+
+    open_jobs = await db.jobs.find({"status": "open", **LIVE}, {"_id": 0, "id": 1}).to_list(200)
+    approved_pros = await db.users.find({"vetting_status": "approved"}, {"_id": 0, "user_id": 1}).to_list(200)
+    demand_ratio = len(open_jobs) / max(1, len(approved_pros))
+
+    mode = cfg.get("mode") or "both"
+    snow_hit = worst_in >= float(cfg.get("min_inches") or 4.0)
+    should_trigger = (
+        snow_hit if mode == "snowfall"
+        else storm_warning if mode == "storm_warning"
+        else (snow_hit or storm_warning)
+    )
+
+    chosen_mult = 1.0
+    if should_trigger:
+        base_m = float(cfg.get("multiplier") or 1.5)
+        max_m = max(base_m, float(cfg.get("max_multiplier") or 2.5))
+        if cfg.get("ai_enabled", True):
+            ai_m = base_m
+            if worst_in >= 12:
+                ai_m = max(ai_m, 2.25)
+            elif worst_in >= 8:
+                ai_m = max(ai_m, 2.0)
+            elif worst_in >= 6:
+                ai_m = max(ai_m, 1.75)
+            if storm_warning:
+                ai_m += 0.25
+            if demand_ratio >= 1.5:
+                ai_m += 0.25
+            elif demand_ratio >= 0.8:
+                ai_m += 0.15
+            chosen_mult = round(min(max_m, max(1.05, ai_m)) * 20) / 20  # nearest 0.05
+        else:
+            chosen_mult = round(base_m, 2)
+
+        parts = []
+        if snow_hit:
+            parts.append(f'{worst_in:.1f}" snow forecast')
+        if storm_warning:
+            parts.append(storm_label or "Storm warning")
+        if demand_ratio >= 0.8:
+            parts.append(f"{len(open_jobs)} open jobs")
+        reason = f"AI activated ×{chosen_mult:.2f} surge ({', '.join(parts)})"
+        doc = {
+            "key": "surge",
+            "multiplier": chosen_mult,
+            "note": reason[:120],
+            "until": (now() + timedelta(hours=int(cfg.get("hours") or 12))).isoformat(),
+            "set_by": "ai_auto",
+            "set_at": now().isoformat(),
+        }
+        await db.settings.update_one({"key": "surge"}, {"$set": doc}, upsert=True)
+    else:
+        reason = f'No surge triggered ({worst_in:.1f}" snow, storm warning: {"Yes" if storm_warning else "No"}, mode: {mode})'
+
+    run_record = {
+        "at": now().isoformat(),
+        "snow_in": round(worst_in, 1),
+        "max_gust_kmh": round(max_gust_kmh, 1),
+        "storm_warning": storm_warning,
+        "storm_label": storm_label or None,
+        "open_jobs": len(open_jobs),
+        "mode": mode,
+        "triggered": should_trigger,
+        "decision_multiplier": chosen_mult,
+        "reason": reason,
+    }
+    await db.settings.update_one(
+        {"key": "auto_surge"},
+        {"$set": {"key": "auto_surge", "last_day": now().date().isoformat(), "last_inches": round(worst_in, 1), "last_ai_run": run_record}},
+        upsert=True,
+    )
+    logger.info("AI surge check: %s", reason)
+    return run_record
+
+
+async def ai_surge_loop() -> None:
+    """Runs AI Auto-Surge evaluation on the owner's configured interval (default every 15 minutes)."""
+    await asyncio.sleep(45)
+    while True:
+        interval = 15
         try:
-            async with httpx.AsyncClient(timeout=10) as c:
-                r = await c.get("https://api.open-meteo.com/v1/forecast", params={
-                    "latitude": sp["lat"], "longitude": sp["lng"], "daily": "snowfall_sum", "forecast_days": 1,
-                    "timezone": "auto"})
-            worst = max(worst, (r.json()["daily"]["snowfall_sum"][0] or 0) / 2.54)
+            cfg = await auto_surge_settings()
+            interval = max(5, min(180, int(cfg.get("interval_minutes") or 15)))
+            if cfg.get("enabled"):
+                await auto_surge_check(force=False)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("auto surge forecast failed: %s", exc)
-    if worst < cfg["min_inches"]:
-        return None
-    doc = {"key": "surge", "multiplier": cfg["multiplier"], "note": f"Automatic: {worst:.1f} in of snow forecast",
-           "until": (now() + timedelta(hours=cfg["hours"])).isoformat(), "set_by": "auto", "set_at": now().isoformat()}
-    await db.settings.update_one({"key": "surge"}, {"$set": doc}, upsert=True)
-    await db.settings.update_one({"key": "auto_surge"}, {"$set": {"key": "auto_surge", "last_day": today,
-                                                                  "last_inches": round(worst, 1)}}, upsert=True)
-    logger.info("auto storm surge x%s for %sh (%.1f in forecast)", cfg["multiplier"], cfg["hours"], worst)
-    return surge_now(doc)
+            logger.error("ai surge loop failed: %s", exc)
+        await asyncio.sleep(interval * 60)
 
 
 async def snow_loop() -> None:
     await asyncio.sleep(60)
     while True:
-        try:
-            await auto_surge_check()
-        except Exception as exc:  # noqa: BLE001
-            logger.error("auto surge check failed: %s", exc)
         try:
             n = await snow_check()
             if n:
@@ -2771,9 +2900,13 @@ async def owner_snow_check(user=Depends(current_user)):
 
 class AutoSurgeIn(BaseModel):
     enabled: bool
-    min_inches: float = Field(ge=1, le=36)
-    multiplier: float = Field(gt=1, le=3)
-    hours: int = Field(ge=1, le=72)
+    ai_enabled: bool = True
+    mode: Literal["snowfall", "storm_warning", "both"] = "both"
+    interval_minutes: int = Field(default=15, ge=5, le=180)
+    min_inches: float = Field(default=4.0, ge=0.5, le=36)
+    multiplier: float = Field(default=1.5, gt=1, le=3)
+    max_multiplier: float = Field(default=2.5, gt=1, le=3)
+    hours: int = Field(default=12, ge=1, le=72)
 
 
 @api.post("/owner/auto-surge")
@@ -2782,6 +2915,13 @@ async def set_auto_surge(body: AutoSurgeIn, user=Depends(current_user)):
     await db.settings.update_one({"key": "auto_surge"}, {"$set": {"key": "auto_surge", **body.model_dump(),
                                                                   "updated_by": user["id"]}}, upsert=True)
     return await auto_surge_settings()
+
+
+@api.post("/owner/ai-surge/run")
+async def run_ai_surge_now(user=Depends(current_user)):
+    """Immediately run the AI surge evaluator and return its decision."""
+    require_owner(user)
+    return await auto_surge_check(force=True)
 
 
 class AssignIn(BaseModel):
@@ -3280,6 +3420,7 @@ app.add_middleware(CORSMiddleware, allow_credentials=True, allow_origin_regex=".
 async def start_index_build():
     app.state.tasks = set()
     app.state.snow_task = asyncio.create_task(snow_loop())
+    app.state.ai_surge_task = asyncio.create_task(ai_surge_loop())
     app.state.index_task = asyncio.create_task(boot())
 
 
@@ -3287,6 +3428,7 @@ async def start_index_build():
 async def shutdown_db_client():
     app.state.index_task.cancel()
     app.state.snow_task.cancel()
+    app.state.ai_surge_task.cancel()
     with suppress(asyncio.CancelledError):
         await app.state.index_task
     closing = client.close()

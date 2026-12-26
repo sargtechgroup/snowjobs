@@ -462,6 +462,8 @@ class EmailRegisterIn(BaseModel):
     email: str = Field(min_length=5, max_length=254)
     password: str = Field(min_length=10, max_length=128)
     role: Optional[Literal["customer", "contractor"]] = None
+    terms_accepted: bool = False
+    age_confirmed: bool = False
 
 
 class EmailLoginIn(BaseModel):
@@ -479,6 +481,8 @@ async def auth_register(body: EmailRegisterIn, request: Request, response: Respo
     name = body.name.strip()
     if len(name) < 2:
         raise HTTPException(400, "Please enter your name")
+    if not (body.terms_accepted and body.age_confirmed):
+        raise HTTPException(400, "You must confirm you are 18+ and accept the Terms & Conditions")
     _validate_password_strength(body.password)
 
     existing = await db.users.find_one({"email": email}, {"_id": 0})
@@ -500,6 +504,10 @@ async def auth_register(body: EmailRegisterIn, request: Request, response: Respo
         "is_owner": is_owner,
         "password_hash": pw_hash,
         "auth_provider": "email",
+        "age_confirmed": True,
+        "terms_accepted_at": now().isoformat(),
+        "terms_version": "2026-12-25",
+        "terms_accepted_ip": ip,
         "failed_login_attempts": 0,
         "locked_until": None,
         "created_at": now(),
@@ -1779,15 +1787,49 @@ async def stripe_webhook(request: Request):
 
 # ---------------------------------------------------------------- contractor vetting
 @api.post("/contractor/apply")
-async def contractor_apply(phone: str = Form(..., min_length=7, max_length=30),
-                           experience: str = Form(..., min_length=10, max_length=1000),
-                           file: UploadFile = File(...), user=Depends(current_user)):
+async def contractor_apply(
+    request: Request,
+    phone: str = Form(..., min_length=7, max_length=30),
+    experience: str = Form(..., min_length=10, max_length=1000),
+    confirm_age_work: bool = Form(False),
+    confirm_independent: bool = Form(False),
+    confirm_insurance: bool = Form(False),
+    confirm_privacy_nosub: bool = Form(False),
+    insurance_expiry: str = Form("", max_length=40),
+    file: UploadFile = File(...),
+    coi_file: Optional[UploadFile] = File(None),
+    user=Depends(current_user),
+):
     require_role(user, "contractor")
     if user.get("vetting_status") in ("pending", "approved"):
         raise HTTPException(400, "You have already applied")
+    if not (confirm_age_work and confirm_independent and confirm_insurance and confirm_privacy_nosub):
+        raise HTTPException(400, "You must accept all contractor legal requirements to apply")
     path = await store_image(file, f"vetting/{user['id']}", user["id"], {"kind": "id"})
-    changes = {"vetting_status": "pending", "vetting": {
-        "phone": phone.strip(), "experience": experience.strip(), "id_photo": path, "submitted_at": now().isoformat()}}
+    coi_path = None
+    if coi_file and coi_file.filename:
+        coi_path = await store_image(coi_file, f"vetting/{user['id']}/coi", user["id"], {"kind": "coi"})
+    accepted_at = now().isoformat()
+    changes = {
+        "vetting_status": "pending",
+        "vetting": {
+            "phone": phone.strip(),
+            "experience": experience.strip(),
+            "id_photo": path,
+            "coi_photo": coi_path,
+            "insurance_expiry": insurance_expiry.strip() or None,
+            "legal_attestations": {
+                "confirm_age_work": True,
+                "confirm_independent": True,
+                "confirm_insurance": True,
+                "confirm_privacy_nosub": True,
+                "terms_version": "2026-12-25",
+                "accepted_at": accepted_at,
+                "ip_address": _client_ip(request),
+            },
+            "submitted_at": accepted_at,
+        },
+    }
     await db.users.update_one({"user_id": user["id"]}, {"$set": changes})
     user.update(changes)
     return public_user(user)

@@ -1,7 +1,8 @@
 import Ionicons from "@react-native-vector-icons/ionicons";
 import type { ImagePickerAsset } from "expo-image-picker";
+import { useRouter } from "expo-router";
 import React, { useState } from "react";
-import { Pressable, Text, TextInput } from "react-native";
+import { Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 
 import { authHeaders, BACKEND, handle, User } from "@/src/api";
@@ -17,11 +18,18 @@ export function VettingForm() {
   const styles = useStyles();
   const { colors } = useTheme();
   const toast = useToast();
+  const router = useRouter();
   const { user, setUser, refresh } = useAuth();
   const [phone, setPhone] = useState("");
   const [experience, setExperience] = useState("");
+  const [insuranceExpiry, setInsuranceExpiry] = useState("");
   const [idPhoto, setIdPhoto] = useState<ImagePickerAsset | null>(null);
-  const [sheet, setSheet] = useState(false);
+  const [coiPhoto, setCoiPhoto] = useState<ImagePickerAsset | null>(null);
+  const [sheet, setSheet] = useState<"id" | "coi" | null>(null);
+  const [confirmAgeWork, setConfirmAgeWork] = useState(false);
+  const [confirmIndependent, setConfirmIndependent] = useState(false);
+  const [confirmInsurance, setConfirmInsurance] = useState(false);
+  const [confirmPrivacyNosub, setConfirmPrivacyNosub] = useState(false);
   const [saving, setSaving] = useState(false);
 
   if (user?.vetting_status === "pending") {
@@ -36,15 +44,32 @@ export function VettingForm() {
     );
   }
 
+  const allLegalChecked = confirmAgeWork && confirmIndependent && confirmInsurance && confirmPrivacyNosub;
+
   const submit = async () => {
     if (phone.trim().length < 7) return toast("Add your phone number", "error");
     if (experience.trim().length < 10) return toast("Tell us a bit about your experience", "error");
-    if (!idPhoto) return toast("Add a photo of your ID", "error");
+    if (!idPhoto) return toast("Add a photo of your government ID", "error");
+    if (!allLegalChecked) return toast("Please confirm all required legal agreements", "error");
     setSaving(true);
     try {
+      const files: Record<string, { uri: string; name: string; mimeType: string }> = {
+        file: { uri: idPhoto.uri, name: idPhoto.fileName || "id.jpg", mimeType: idPhoto.mimeType || "image/jpeg" },
+      };
+      if (coiPhoto) {
+        files.coi_file = { uri: coiPhoto.uri, name: coiPhoto.fileName || "coi.jpg", mimeType: coiPhoto.mimeType || "image/jpeg" };
+      }
       const res = await uploadForm(`${BACKEND}/api/contractor/apply`, {
-        fields: { phone, experience },
-        files: { file: { uri: idPhoto.uri, name: idPhoto.fileName || "id.jpg", mimeType: idPhoto.mimeType || "image/jpeg" } },
+        fields: {
+          phone,
+          experience,
+          insurance_expiry: insuranceExpiry.trim(),
+          confirm_age_work: "true",
+          confirm_independent: "true",
+          confirm_insurance: "true",
+          confirm_privacy_nosub: "true",
+        },
+        files,
         headers: authHeaders(),
       });
       setUser(await handle<User>(res));
@@ -56,29 +81,102 @@ export function VettingForm() {
     }
   };
 
+  const checks: { key: string; checked: boolean; toggle: () => void; text: string }[] = [
+    {
+      key: "age",
+      checked: confirmAgeWork,
+      toggle: () => setConfirmAgeWork((v) => !v),
+      text: "I confirm I am at least 18 years old and legally eligible to work.",
+    },
+    {
+      key: "independent",
+      checked: confirmIndependent,
+      toggle: () => setConfirmIndependent((v) => !v),
+      text: "I am an independent contractor (not an employee) responsible for my own tools, safe equipment, local business licenses, and taxes.",
+    },
+    {
+      key: "insurance",
+      checked: confirmInsurance,
+      toggle: () => setConfirmInsurance((v) => !v),
+      text: "I accept liability for my work, carry any required insurance (CGL, commercial auto, and WCB/workers' comp where applicable), and agree to indemnify and hold YardHero harmless.",
+    },
+    {
+      key: "privacy",
+      checked: confirmPrivacyNosub,
+      toggle: () => setConfirmPrivacyNosub((v) => !v),
+      text: "I will personally perform accepted jobs (no unauthorized subcontracting), keep client addresses/info strictly private, and not solicit clients off-platform.",
+    },
+  ];
+
   return (
     <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: space.lg, gap: space.md }} testID="vetting-form">
       <Text style={styles.title}>{user?.vetting_status === "rejected" ? "Application not approved" : "Get approved to take jobs"}</Text>
       <Text style={styles.body}>
         {user?.vetting_status === "rejected"
           ? "You can update your details and apply again."
-          : "Every contractor is checked before taking jobs. Send us your details and a photo ID."}
+          : "Every contractor is vetted before accepting gigs. Submit your details, photo ID, and legal confirmations below."}
       </Text>
+
       <Text style={styles.label}>Phone number</Text>
       <TextInput testID="vetting-phone-input" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="(555) 123-4567" placeholderTextColor={colors.muted} style={styles.field} />
-      <Text style={styles.label}>Experience & equipment</Text>
+
+      <Text style={styles.label}>Experience &amp; equipment</Text>
       <TextInput testID="vetting-experience-input" value={experience} onChangeText={setExperience} multiline placeholder="e.g. 2 winters of snow removal, own a snow blower and mower" placeholderTextColor={colors.muted} style={[styles.field, { height: 96, paddingTop: space.md, textAlignVertical: "top" }]} />
-      <Pressable testID="vetting-id-button" onPress={() => setSheet(true)} style={styles.idRow}>
+
+      <Text style={styles.label}>Government Photo ID (required)</Text>
+      <Pressable testID="vetting-id-button" onPress={() => setSheet("id")} style={styles.idRow}>
         <Ionicons name={idPhoto ? "checkmark-circle" : "id-card-outline"} size={22} color={colors.brandPrimary} />
-        <Text style={styles.idText}>{idPhoto ? "Photo ID added — tap to change" : "Add a photo of your ID"}</Text>
+        <Text style={styles.idText}>{idPhoto ? "Photo ID added — tap to change" : "Add a photo of your driver's license or ID"}</Text>
       </Pressable>
-      <Button testID="vetting-submit-button" title="Send application" onPress={submit} loading={saving} />
+
+      <Text style={styles.label}>Certificate of Insurance / COI (optional)</Text>
+      <Pressable testID="vetting-coi-button" onPress={() => setSheet("coi")} style={styles.idRow}>
+        <Ionicons name={coiPhoto ? "checkmark-circle" : "shield-outline"} size={22} color={colors.brandPrimary} />
+        <Text style={styles.idText}>{coiPhoto ? "Insurance certificate added — tap to change" : "Upload CGL / Liability Insurance certificate"}</Text>
+      </Pressable>
+      <TextInput
+        testID="vetting-insurance-expiry"
+        value={insuranceExpiry}
+        onChangeText={setInsuranceExpiry}
+        placeholder="Insurance expiry date (optional, e.g. 2027-06-30)"
+        placeholderTextColor={colors.muted}
+        style={styles.field}
+      />
+
+      <View style={styles.legalCard}>
+        <Text style={styles.legalTitle}>Required Contractor Legal Agreements</Text>
+        {checks.map((c) => (
+          <Pressable key={c.key} testID={`vetting-check-${c.key}`} onPress={c.toggle} style={styles.checkRow}>
+            <Ionicons name={c.checked ? "checkbox" : "square-outline"} size={22} color={c.checked ? colors.brandPrimary : colors.muted} />
+            <Text style={styles.checkText}>{c.text}</Text>
+          </Pressable>
+        ))}
+        <Pressable onPress={() => router.push("/terms")} style={{ alignSelf: "flex-start", paddingTop: 4 }}>
+          <Text style={styles.linkText}>Read full Terms &amp; Conditions →</Text>
+        </Pressable>
+      </View>
+
+      <Button
+        testID="vetting-submit-button"
+        title="Agree & Send Application"
+        onPress={submit}
+        loading={saving}
+        disabled={!allLegalChecked}
+      />
+
       <PhotoSheet
-        visible={sheet}
+        visible={sheet === "id"}
         title="Photo ID"
         body="A driver's license or other government ID. Only the app owner can see it."
-        onClose={() => setSheet(false)}
+        onClose={() => setSheet(null)}
         onPicked={setIdPhoto}
+      />
+      <PhotoSheet
+        visible={sheet === "coi"}
+        title="Certificate of Insurance"
+        body="Upload your Commercial General Liability (CGL) or commercial auto insurance certificate."
+        onClose={() => setSheet(null)}
+        onPicked={setCoiPhoto}
       />
     </KeyboardAwareScrollView>
   );
@@ -91,4 +189,9 @@ const useStyles = makeStyles((c) => ({
   field: { backgroundColor: c.surfaceSecondary, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, paddingHorizontal: space.lg, height: 52, fontFamily: font.regular, fontSize: 15, color: c.onSurface },
   idRow: { flexDirection: "row", alignItems: "center", gap: space.md, padding: space.lg, minHeight: 56, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.brandTertiary },
   idText: { flex: 1, fontFamily: font.semibold, fontSize: 14, color: c.onSurface },
+  legalCard: { backgroundColor: c.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, padding: space.lg, gap: space.md, marginTop: space.sm },
+  legalTitle: { fontFamily: font.bold, fontSize: 15, color: c.onSurface },
+  checkRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  checkText: { flex: 1, fontFamily: font.regular, fontSize: 13, lineHeight: 19, color: c.onSurface },
+  linkText: { fontFamily: font.semibold, fontSize: 13, color: c.brandPrimary },
 }));

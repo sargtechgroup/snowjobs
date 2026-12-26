@@ -250,7 +250,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch(`${BACKEND}/api/auth/register`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), email: email.trim(), password, role }),
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim(),
+          password,
+          role,
+          terms_accepted: true,
+          age_confirmed: true,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not create account");

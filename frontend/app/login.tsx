@@ -29,6 +29,7 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [resetCode, setResetCode] = useState("");
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
+  const [agreedTerms, setAgreedTerms] = useState(false);
   const [showPw, setShowPw] = useState(false);
 
   const pwChecks = [
@@ -45,7 +46,7 @@ export default function Login() {
     (mode === "login"
       ? password.length > 0
       : mode === "register"
-        ? name.trim().length >= 2 && pwValid
+        ? name.trim().length >= 2 && pwValid && agreedTerms
         : resetSentMsg
           ? resetCode.trim().length >= 6 && pwValid
           : true);
@@ -205,6 +206,24 @@ export default function Login() {
                 </View>
               ) : null}
 
+              {mode === "register" ? (
+                <Pressable
+                  testID="register-terms-checkbox"
+                  onPress={() => setAgreedTerms((v) => !v)}
+                  style={styles.agreeRow}
+                >
+                  <Ionicons
+                    name={agreedTerms ? "checkbox" : "square-outline"}
+                    size={22}
+                    color={agreedTerms ? colors.brandPrimary : colors.muted}
+                  />
+                  <Text style={styles.agreeText}>
+                    I confirm I am <Text style={{ fontFamily: font.bold }}>18+</Text> and agree to the{" "}
+                    <Text style={styles.linkText} onPress={() => router.push("/terms")}>Terms &amp; Conditions</Text>
+                  </Text>
+                </Pressable>
+              ) : null}
+
               <Button
                 testID="email-auth-submit"
                 title={
@@ -345,6 +364,8 @@ const useStyles = makeStyles((c) => ({
   secText: { fontFamily: font.medium, fontSize: 11, color: c.muted },
   linkText: { fontFamily: font.semibold, fontSize: 13, color: c.brandPrimary },
   termsText: { fontFamily: font.medium, fontSize: 12, color: c.muted, textAlign: "center" },
+  agreeRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, paddingVertical: 4 },
+  agreeText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 19, color: c.onSurface },
   infoNote: { fontFamily: font.medium, fontSize: 13, color: c.onSurface, backgroundColor: c.surfaceSecondary, padding: space.md, borderRadius: radius.md, borderWidth: 1, borderColor: c.border },
   error: { fontFamily: font.semibold, fontSize: 13, color: c.onError, backgroundColor: c.error, padding: space.md, borderRadius: radius.md, overflow: "hidden" },
 }));

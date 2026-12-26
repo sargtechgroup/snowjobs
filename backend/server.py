@@ -2591,6 +2591,103 @@ async def owner_job_comment(job_id: str, body: MessageIn, user=Depends(current_u
     return msg
 
 
+class OwnerJobPatchIn(BaseModel):
+    status: Optional[Literal["open", "accepted", "in_progress", "completed", "paid", "cancelled"]] = None
+    contractor_id: Optional[str] = None
+    price: Optional[float] = Field(None, ge=0, le=100000)
+    contractor_share: Optional[float] = Field(None, ge=0, le=100000)
+    discount_amount: Optional[float] = Field(None, ge=0, le=100000)
+    deduct_from_contractor: bool = False
+    scheduled_arrival: Optional[str] = Field(None, max_length=80)
+    notes: Optional[str] = Field(None, max_length=1000)
+    reason: str = Field("", max_length=300)
+
+
+@api.patch("/owner/jobs/{job_id}")
+async def owner_patch_job(job_id: str, body: OwnerJobPatchIn, user=Depends(current_user)):
+    """Admin full job editor: apply complaint/error discounts (with automatic Stripe refund), adjust payout, reassign, or edit details."""
+    require_owner(user)
+    job = await get_job(job_id)
+    changes: dict = {}
+    summary_parts: list[str] = []
+
+    cur_price = float(job.get("price") or 0)
+    cur_share = float(job.get("contractor_share") or 0)
+
+    if body.discount_amount is not None and body.discount_amount > 0:
+        disc = round2(min(body.discount_amount, cur_price))
+        new_price = round2(max(0.0, cur_price - disc))
+        changes["price"] = new_price
+        changes["admin_discount"] = round2(float(job.get("admin_discount") or 0) + disc)
+        if body.deduct_from_contractor:
+            changes["contractor_share"] = round2(max(0.0, cur_share - disc))
+            changes["platform_fee"] = round2(max(0.0, new_price - changes["contractor_share"]))
+        else:
+            changes["platform_fee"] = round2(max(0.0, new_price - cur_share))
+        if job.get("payment_intents") and cents(disc) > 0:
+            try:
+                await refund(job, amount_cents=cents(disc))
+                changes["refund_status"] = "refunded" if new_price == 0 else "partial_refund"
+                changes["refunded_amount"] = round2(float(job.get("refunded_amount") or 0) + disc)
+            except stripe.StripeError as e:
+                logger.error("admin discount refund for job %s failed: %s", job_id, e)
+                changes["refund_status"] = "failed"
+        summary_parts.append(
+            f"Discount ${disc:.2f} applied ({'deducted from contractor' if body.deduct_from_contractor else 'platform courtesy'})"
+        )
+        cur_price = new_price
+        cur_share = float(changes.get("contractor_share", cur_share))
+
+    if body.price is not None and body.discount_amount is None:
+        changes["price"] = round2(body.price)
+        changes["platform_fee"] = round2(max(0.0, changes["price"] - cur_share))
+        summary_parts.append(f"Price set to ${changes['price']:.2f}")
+
+    if body.contractor_share is not None:
+        changes["contractor_share"] = round2(body.contractor_share)
+        final_p = float(changes.get("price", cur_price))
+        changes["platform_fee"] = round2(max(0.0, final_p - changes["contractor_share"]))
+        summary_parts.append(f"Contractor payout set to ${changes['contractor_share']:.2f}")
+
+    if body.contractor_id is not None:
+        if body.contractor_id == "":
+            changes["contractor_id"] = None
+            changes["contractor_name"] = None
+            summary_parts.append("Unassigned contractor")
+        else:
+            pro = await db.users.find_one({"user_id": body.contractor_id}, {"_id": 0})
+            if not pro:
+                raise HTTPException(404, "Contractor not found")
+            changes["contractor_id"] = pro["user_id"]
+            changes["contractor_name"] = pro.get("name")
+            summary_parts.append(f"Assigned to {pro.get('name')}")
+
+    if body.scheduled_arrival is not None:
+        changes["scheduled_arrival"] = body.scheduled_arrival.strip() or None
+        summary_parts.append(f"Schedule updated to {changes['scheduled_arrival'] or 'unset'}")
+
+    if body.notes is not None:
+        changes["notes"] = body.notes.strip()
+        summary_parts.append("Notes updated")
+
+    detail = "; ".join(summary_parts) or "Admin updated job"
+    if body.reason.strip():
+        detail += f" — Reason: {body.reason.strip()}"
+
+    if not changes and not body.status:
+        return job
+
+    return await transition(
+        job_id,
+        {},
+        changes,
+        status=body.status,
+        log_action="admin_adjustment",
+        log_detail=detail,
+        actor=user,
+    )
+
+
 # ---------------------------------------------------------------- stripe webhook
 @api.post("/stripe/webhook")
 async def stripe_webhook(request: Request):

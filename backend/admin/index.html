@@ -701,16 +701,32 @@
           <div class="card-header">
             <div>
               <h2>Jobs Dispatch &amp; History</h2>
-              <div class="sub">Assign open jobs to approved contractors and track status.</div>
+              <div class="sub">Filter all job profiles by contractor, service, status, or keyword. Click any job to inspect, edit, or apply complaint discounts.</div>
             </div>
             <div class="toolbar">
+              <input id="jobSearch" type="text" placeholder="Search job, address, client, pro…" style="width:210px;" />
+              <select id="jobContractorFilter" style="width:170px;">
+                <option value="all">All contractors</option>
+              </select>
+              <select id="jobServiceFilter" style="width:150px;">
+                <option value="all">All services</option>
+                <option value="snow">Snow</option>
+                <option value="lawn">Lawn</option>
+                <option value="yard">Yard</option>
+                <option value="junk">Junk Removal</option>
+                <option value="pressure_wash">Pressure Wash</option>
+                <option value="gutter">Gutters</option>
+                <option value="pet_waste">Dog Poop</option>
+              </select>
               <select id="jobStatusFilter">
                 <option value="all">All statuses</option>
                 <option value="open">Open</option>
-                <option value="assigned">Assigned</option>
+                <option value="accepted">Accepted</option>
                 <option value="in_progress">In Progress</option>
                 <option value="completed">Completed</option>
+                <option value="paid">Paid</option>
                 <option value="cancelled">Cancelled</option>
+                <option value="has_issues">Has Open Issues</option>
               </select>
             </div>
           </div>
@@ -1049,6 +1065,9 @@
     $("userSearch").addEventListener("input", renderUsers);
     $("userRoleFilter").addEventListener("change", renderUsers);
     $("payoutFilter").addEventListener("change", renderPayments);
+    $("jobSearch").addEventListener("input", renderJobs);
+    $("jobContractorFilter").addEventListener("change", renderJobs);
+    $("jobServiceFilter").addEventListener("change", renderJobs);
     $("jobStatusFilter").addEventListener("change", renderJobs);
     document.querySelectorAll("#contractorFilterPills .pill").forEach((pill) => {
       pill.addEventListener("click", () => {
@@ -1270,22 +1289,32 @@
 
     function renderContractors() {
       const f = state.contractorFilter;
+      const allJobs = state.data.jobs || [];
       const list = (state.data.contractors || []).filter((c) => f === "all" || c.vetting_status === f);
       $("contractorsWrap").innerHTML = list.length === 0
         ? `<div class="empty">No contractors in this category.</div>`
-        : `<table><thead><tr><th>Contractor</th><th>Status</th><th>Phone &amp; Experience</th><th>Rating</th><th>Payout Account</th><th>Decision</th></tr></thead><tbody>` +
-          list.map((c) => `<tr>
+        : `<table><thead><tr><th>Contractor</th><th>Status</th><th>Associated Jobs</th><th>Phone &amp; Experience</th><th>Rating</th><th>Decision</th></tr></thead><tbody>` +
+          list.map((c) => {
+            const cJobs = allJobs.filter((j) => j.contractor_id === c.user_id);
+            const jobPills = cJobs.length === 0
+              ? `<div class="cell-sub">No jobs yet</div>`
+              : cJobs.slice(0, 4).map((j) =>
+                  `<div style="margin-bottom:4px;"><button class="btn btn-outline btn-sm" style="padding:3px 8px;font-size:11px;" onclick="viewJobProfile('${esc(j.id)}')">${esc(j.service_label || j.service)} · ${money(j.contractor_share)} (${esc(j.status)})</button></div>`
+                ).join("") + (cJobs.length > 4 ? `<div class="cell-sub">+${cJobs.length - 4} more</div>` : "") +
+                `<div style="margin-top:4px;"><button class="btn btn-outline btn-sm" style="padding:3px 8px;font-size:11px;" onclick="filterJobsByContractor('${esc(c.user_id)}')">View all ${cJobs.length} in Jobs →</button></div>`;
+            return `<tr>
             <td>
               <div class="cell-main">${esc(c.name || "Unnamed")}</div>
-              <div class="cell-sub">${esc(c.email || "—")} · <span class="mono">${esc(c.user_id)}</span></div>
+              <div class="cell-sub">${esc(c.email || "—")}</div>
+              <div class="cell-sub mono">${esc(c.contractor_uuid || c.user_id)}</div>
             </td>
             <td>${statusBadge(c.vetting_status)}</td>
+            <td>${jobPills}</td>
             <td>
               <div>${esc(c.vetting?.phone || "—")}</div>
               <div class="cell-sub">${esc(c.vetting?.experience || "No application details")}</div>
             </td>
             <td>★ ${(Number(c.rating) || 5).toFixed(1)} <span class="cell-sub">(${c.rating_count || 0})</span></td>
-            <td>${c.payouts_enabled ? '<span class="badge badge-green">Payouts Enabled</span>' : (c.payout_account_connected ? '<span class="badge badge-yellow">Onboarding</span>' : '<span class="badge badge-gray">Not Connected</span>')}</td>
             <td>
               <div class="actions-row">
                 <button class="btn btn-primary btn-sm" onclick="viewProfile('${esc(c.user_id)}')">Full Profile</button>
@@ -1293,8 +1322,20 @@
                 ${c.vetting_status !== "rejected" ? `<button class="btn btn-danger btn-sm" onclick="decideContractor('${esc(c.user_id)}', false)">Reject</button>` : ""}
               </div>
             </td>
-          </tr>`).join("") + `</tbody></table>`;
+          </tr>`;
+          }).join("") + `</tbody></table>`;
     }
+
+    window.filterJobsByContractor = (contractorId) => {
+      state.tab = "jobs";
+      document.querySelectorAll(".nav-item").forEach((b) => b.classList.toggle("active", b.dataset.tab === "jobs"));
+      document.querySelectorAll(".section-view").forEach((s) => s.classList.toggle("active", s.id === "tab-jobs"));
+      $("pageTitle").textContent = TAB_META.jobs[0];
+      $("pageSub").textContent = TAB_META.jobs[1];
+      renderJobs();
+      $("jobContractorFilter").value = contractorId;
+      renderJobs();
+    };
 
     function renderJobs() {
       const disputes = state.data.disputes || [];
@@ -1316,8 +1357,30 @@
           </tr>`).join("") + `</tbody></table>`;
 
       const approvedPros = (state.data.contractors || []).filter((c) => c.vetting_status === "approved");
+      const allPros = state.data.contractors || [];
+      const curProSel = $("jobContractorFilter").value || "all";
+      $("jobContractorFilter").innerHTML =
+        `<option value="all">All contractors</option><option value="unassigned">Unassigned</option>` +
+        allPros.map((p) => `<option value="${esc(p.user_id)}" ${curProSel === p.user_id ? "selected" : ""}>${esc(p.name || p.email)}</option>`).join("");
+      $("jobContractorFilter").value = curProSel;
+
+      const q = ($("jobSearch")?.value || "").trim().toLowerCase();
+      const proFilter = $("jobContractorFilter").value;
+      const svcFilter = $("jobServiceFilter").value;
       const statusFilter = $("jobStatusFilter").value;
-      const jobs = (state.data.jobs || []).filter((j) => statusFilter === "all" || j.status === statusFilter);
+      const jobs = (state.data.jobs || []).filter((j) => {
+        if (proFilter === "unassigned" && j.contractor_id) return false;
+        if (proFilter !== "all" && proFilter !== "unassigned" && j.contractor_id !== proFilter) return false;
+        if (svcFilter !== "all" && j.service !== svcFilter) return false;
+        if (statusFilter === "has_issues") {
+          if (!(j.issues || []).some((i) => i.status !== "resolved")) return false;
+        } else if (statusFilter !== "all" && j.status !== statusFilter) return false;
+        if (q) {
+          const hay = [j.id, j.service_label, j.address, j.customer_name, j.contractor_name, j.status].join(" ").toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
       $("jobsWrap").innerHTML = jobs.length === 0
         ? `<div class="empty">No jobs match your filter.</div>`
         : `<table><thead><tr><th>Job &amp; Address</th><th>Client</th><th>Status</th><th>Price</th><th>Assigned Contractor</th><th>Created</th></tr></thead><tbody>` +
@@ -1440,6 +1503,53 @@
             </div>
           </div>
 
+          <h3 style="margin:14px 0 8px;font-size:14px;">Admin Job Adjustments &amp; Complaint Discount</h3>
+          <div class="profile-grid">
+            <div class="profile-box">
+              <h4>Apply Complaint / Error Discount</h4>
+              <label class="field-label" for="adjDisc">Discount / Refund Amount ($)</label>
+              <input id="adjDisc" type="number" step="1" min="0" placeholder="e.g. 20.00" />
+              <label class="field-label" style="display:flex;align-items:center;gap:6px;margin-top:8px;cursor:pointer;">
+                <input id="adjDeductPro" type="checkbox" style="width:15px;height:15px;" />
+                <span>Deduct from contractor payout (contractor error)</span>
+              </label>
+              <label class="field-label" for="adjDiscReason" style="margin-top:8px;">Reason</label>
+              <input id="adjDiscReason" type="text" placeholder="e.g. Missed walkway, late arrival" />
+              <button class="btn btn-danger btn-sm" style="margin-top:10px;" onclick="applyJobDiscount('${esc(j.id)}')">Apply Discount &amp; Refund</button>
+            </div>
+            <div class="profile-box">
+              <h4>Edit Job Details / Reassign</h4>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                <div>
+                  <label class="field-label" for="adjStatus">Status</label>
+                  <select id="adjStatus">
+                    ${["open","accepted","in_progress","completed","paid","cancelled"].map((st) => `<option value="${st}" ${j.status === st ? "selected" : ""}>${st}</option>`).join("")}
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="adjPro">Contractor</label>
+                  <select id="adjPro">
+                    <option value="">Unassigned</option>
+                    ${(state.data.contractors || []).map((p) => `<option value="${esc(p.user_id)}" ${j.contractor_id === p.user_id ? "selected" : ""}>${esc(p.name || p.email)}</option>`).join("")}
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="adjPrice">Client Price ($)</label>
+                  <input id="adjPrice" type="number" step="0.5" min="0" value="${Number(j.price || 0).toFixed(2)}" />
+                </div>
+                <div>
+                  <label class="field-label" for="adjShare">Pro Payout ($)</label>
+                  <input id="adjShare" type="number" step="0.5" min="0" value="${Number(j.contractor_share || 0).toFixed(2)}" />
+                </div>
+              </div>
+              <label class="field-label" for="adjSched" style="margin-top:8px;">Confirmed Arrival</label>
+              <input id="adjSched" type="text" value="${esc(j.scheduled_arrival || "")}" placeholder="e.g. Today 3:30 PM" />
+              <label class="field-label" for="adjReason" style="margin-top:8px;">Edit Reason (logged)</label>
+              <input id="adjReason" type="text" placeholder="Reason for change…" />
+              <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="saveJobEdits('${esc(j.id)}')">Save Job Changes</button>
+            </div>
+          </div>
+
           <h3 style="margin:14px 0 8px;font-size:14px;">Before &amp; After Photos</h3>
           <div class="profile-grid">
             <div class="profile-box">
@@ -1479,6 +1589,42 @@
       } catch (err) {
         $("jmBody").innerHTML = `<div class="empty">${esc(err.message)}</div>`;
       }
+    };
+
+    window.applyJobDiscount = async (jobId) => {
+      const discount_amount = parseFloat($("adjDisc")?.value || "0");
+      const deduct_from_contractor = Boolean($("adjDeductPro")?.checked);
+      const reason = ($("adjDiscReason")?.value || "").trim();
+      if (!(discount_amount > 0)) return toast("Enter a discount amount greater than $0", true);
+      try {
+        await apiFetch(`/api/owner/jobs/${encodeURIComponent(jobId)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ discount_amount, deduct_from_contractor, reason }),
+        });
+        toast(`Applied ${money(discount_amount)} discount`);
+        await loadDashboard();
+        await viewJobProfile(jobId);
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.saveJobEdits = async (jobId) => {
+      try {
+        const payload = {
+          status: $("adjStatus").value,
+          contractor_id: $("adjPro").value,
+          price: parseFloat($("adjPrice").value),
+          contractor_share: parseFloat($("adjShare").value),
+          scheduled_arrival: $("adjSched").value,
+          reason: ($("adjReason")?.value || "").trim(),
+        };
+        await apiFetch(`/api/owner/jobs/${encodeURIComponent(jobId)}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        toast("Job updated");
+        await loadDashboard();
+        await viewJobProfile(jobId);
+      } catch (err) { toast(err.message, true); }
     };
 
     window.addJobIssue = async (jobId) => {

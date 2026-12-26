@@ -224,6 +224,8 @@ def public_host(request: Request) -> str:
 def return_uri_ok(uri: str, request: Request) -> bool:
     """Where sign-in may send people back: this app on the web, the installed app, or Expo Go."""
     u = urlparse(uri)
+    if u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1"):
+        return True
     return (u.scheme == "https" and u.hostname == public_host(request).split(":")[0]) or u.scheme in ("frontend", "exp", "exps")
 
 
@@ -240,13 +242,15 @@ async def google_start(return_uri: str, request: Request):
         # Own Google keys not saved yet: use the hosted sign-in page so people can still log in.
         return RedirectResponse(f"https://auth.emergentagent.com/?redirect={quote(return_uri, safe='')}", 302)
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    redirect_uri = f"https://{public_host(request)}/api/auth/google/callback"
+    host = public_host(request)
+    scheme = "http" if host.split(":")[0] in ("localhost", "127.0.0.1") else "https"
+    redirect_uri = f"{scheme}://{host}/api/auth/google/callback"
     await db.auth_states.insert_one({"state": digest(state), "nonce": nonce, "return_uri": return_uri,
                                      "redirect_uri": redirect_uri, "expires_at": now() + timedelta(minutes=10)})
     res = RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
         "client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code", "scope": "openid email profile",
         "state": state, "nonce": nonce, "prompt": "select_account"}), 302)
-    res.set_cookie("google_state", state, max_age=600, path="/", secure=True, httponly=True, samesite="lax")
+    res.set_cookie("google_state", state, max_age=600, path="/", secure=(scheme == "https"), httponly=True, samesite="lax")
     return res
 
 

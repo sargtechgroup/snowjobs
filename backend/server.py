@@ -159,24 +159,120 @@ def now():
     return datetime.now(timezone.utc)
 
 
-# ---------------------------------------------------------------- auth
+# ---------------------------------------------------------------- auth & portal security
+_VAULT_2FA_CODES: dict[str, dict] = {}
+_VAULT_AUDIT_LOG: list[dict] = []
+
+
 def _admin_secret() -> str:
     return (os.environ.get("ADMIN_PASSWORD") or "").strip()
 
 
-def _make_admin_token() -> str:
-    secret = _admin_secret()
-    exp = int((now() + timedelta(hours=24)).timestamp())
-    sig = hmac.new(secret.encode(), f"admin:{exp}".encode(), hashlib.sha256).hexdigest()
-    return f"admin.{exp}.{sig}"
+def _admin_portal_slug() -> str:
+    raw = (os.environ.get("ADMIN_PORTAL_SLUG") or "gw-vault-9x4k").strip().strip("/")
+    return raw or "gw-vault-9x4k"
+
+
+def _admin_vault_key() -> str:
+    return (os.environ.get("ADMIN_VAULT_KEY") or "").strip()
+
+
+def _admin_allowed_ips() -> list[str]:
+    raw = (os.environ.get("ADMIN_ALLOWED_IPS") or "").strip()
+    return [ip.strip() for ip in raw.split(",") if ip.strip()]
+
+
+def _admin_2fa_email() -> str:
+    return (os.environ.get("ADMIN_2FA_EMAIL") or "").strip().lower()
+
+
+def _check_vault_ip(request: Request) -> None:
+    allowed = _admin_allowed_ips()
+    if not allowed:
+        return
+    ip = _client_ip(request)
+    if ip not in allowed and ip not in ("127.0.0.1", "::1"):
+        # Stealth 404: do not reveal the vault exists to non-allowlisted IPs
+        raise HTTPException(404, "Not found")
+
+
+def _record_vault_audit(event: str, ip: str, detail: str = "") -> None:
+    _VAULT_AUDIT_LOG.insert(0, {"event": event, "ip": ip, "detail": detail, "at": now().isoformat()})
+    if len(_VAULT_AUDIT_LOG) > 50:
+        del _VAULT_AUDIT_LOG[50:]
+
+
+def _signing_secret() -> str:
+    return _admin_secret() or os.environ.get("SESSION_SECRET") or "groundworkr-internal-key"
+
+
+def _make_admin_token(actor_name: str = "Super Admin", actor_email: str = "admin@groundworkr.local", user_id: str = "local_admin") -> str:
+    secret = _signing_secret()
+    exp = int((now() + timedelta(hours=8)).timestamp())
+    payload = f"vault:{exp}:{user_id}"
+    sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"vault.{exp}.{user_id}.{sig}"
+
+
+def _make_staff_token(user_id: str) -> str:
+    secret = _signing_secret()
+    exp = int((now() + timedelta(hours=12)).timestamp())
+    payload = f"staff:{exp}:{user_id}"
+    sig = hmac.new(secret.encode(), payload.encode(), hashlib.sha256).hexdigest()
+    return f"staff.{exp}.{user_id}.{sig}"
 
 
 def _verify_admin_token(token: Optional[str]) -> Optional[dict]:
-    secret = _admin_secret()
-    if not secret or not token or not token.startswith("admin."):
+    if not token:
+        return None
+    secret = _signing_secret()
+    # 8-hour Super Admin Vault token: vault.<exp>.<user_id>.<sig>
+    if token.startswith("vault."):
+        parts = token.split(".")
+        if len(parts) != 4:
+            return None
+        try:
+            exp = int(parts[1])
+        except ValueError:
+            return None
+        if exp < int(now().timestamp()):
+            return None
+        uid = parts[2]
+        expected = hmac.new(secret.encode(), f"vault:{exp}:{uid}".encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, parts[3]):
+            return None
+        return {
+            "id": uid, "user_id": uid, "name": "Super Admin",
+            "email": "admin@groundworkr.local", "role": "customer",
+            "is_owner": True, "is_staff": True, "_auth_scope": "super_admin",
+        }
+    # Legacy admin token
+    if token.startswith("admin.") and _admin_secret():
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        try:
+            exp = int(parts[1])
+        except ValueError:
+            return None
+        if exp < int(now().timestamp()):
+            return None
+        expected = hmac.new(_admin_secret().encode(), f"admin:{exp}".encode(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected, parts[2]):
+            return None
+        return {
+            "id": "local_admin", "user_id": "local_admin", "name": "Super Admin",
+            "email": "admin@groundworkr.local", "role": "customer",
+            "is_owner": True, "is_staff": True, "_auth_scope": "super_admin",
+        }
+    return None
+
+
+async def _verify_staff_token(token: Optional[str]) -> Optional[dict]:
+    if not token or not token.startswith("staff."):
         return None
     parts = token.split(".")
-    if len(parts) != 3:
+    if len(parts) != 4:
         return None
     try:
         exp = int(parts[1])
@@ -184,11 +280,16 @@ def _verify_admin_token(token: Optional[str]) -> Optional[dict]:
         return None
     if exp < int(now().timestamp()):
         return None
-    expected = hmac.new(secret.encode(), f"admin:{exp}".encode(), hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, parts[2]):
+    uid = parts[2]
+    expected = hmac.new(_signing_secret().encode(), f"staff:{exp}:{uid}".encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, parts[3]):
         return None
-    return {"id": "local_admin", "user_id": "local_admin", "name": "Admin Console",
-            "email": "admin@groundworkr.local", "role": "customer", "is_owner": True}
+    user = await db.users.find_one({"user_id": uid}, {"_id": 0})
+    if not user or not (user.get("is_staff") or user.get("is_owner")):
+        return None
+    user["id"] = user["user_id"]
+    user["_auth_scope"] = "staff"
+    return user
 
 
 async def user_from_auth(authorization: Optional[str], cookie_token: Optional[str] = None) -> dict:
@@ -200,6 +301,9 @@ async def user_from_auth(authorization: Optional[str], cookie_token: Optional[st
     admin_user = _verify_admin_token(token)
     if admin_user:
         return admin_user
+    staff_user = await _verify_staff_token(token)
+    if staff_user:
+        return staff_user
     sess = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
     if not sess:
         raise HTTPException(401, "Invalid session")
@@ -227,6 +331,7 @@ def public_user(u: dict) -> dict:
     return {k: u.get(k) for k in ("user_id", "client_uuid", "contractor_uuid", "email", "name", "picture", "role", "payouts_enabled", "vetting_status", "card")} | {
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "is_owner": bool(u.get("is_owner")),
+        "is_staff": bool(u.get("is_staff")),
         "is_insured": bool((u.get("vetting") or {}).get("coi_photo")),
         "vetting_rejection_reason": (u.get("vetting") or {}).get("rejection_reason"),
         "vetting_phone": (u.get("vetting") or {}).get("phone"),
@@ -775,9 +880,20 @@ def require_contractor(user: dict):
         raise HTTPException(403, user.get("contractor_pause_reason") or "Your contractor account is paused pending admin review")
 
 
+def is_super_admin(user: dict) -> bool:
+    return bool(user.get("is_owner")) and user.get("_auth_scope") != "staff"
+
+
 def require_owner(user: dict):
-    if not user.get("is_owner"):
-        raise HTTPException(403, "Only the app owner can do this")
+    """Strict Super Admin check — blocked for Staff Portal tokens."""
+    if not is_super_admin(user):
+        raise HTTPException(403, "Super Admin Vault access is required for this action")
+
+
+def require_staff_or_owner(user: dict):
+    """Operational access check — allows Staff Portal workers and Super Admins."""
+    if not (user.get("is_owner") or user.get("is_staff")):
+        raise HTTPException(403, "Staff or Admin access required")
 
 
 # ---------------------------------------------------------------- pricing
@@ -2773,7 +2889,7 @@ async def reply_job_issue(job_id: str, issue_id: str, body: IssueReplyIn, user=D
 @api.get("/owner/jobs/{job_id}/profile")
 async def owner_job_profile(job_id: str, user=Depends(current_user)):
     """Complete job profile for Admin: details, before/after photos, client & contractor, chat, multiple issues & activity log."""
-    require_owner(user)
+    require_staff_or_owner(user)
     job = await get_job(job_id)
     client_u = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0, "password_hash": 0})
     pro_u = await db.users.find_one({"user_id": job.get("contractor_id")}, {"_id": 0, "password_hash": 0}) if job.get("contractor_id") else None
@@ -2793,7 +2909,7 @@ async def owner_job_profile(job_id: str, user=Depends(current_user)):
 @api.post("/owner/jobs/{job_id}/comment")
 async def owner_job_comment(job_id: str, body: MessageIn, user=Depends(current_user)):
     """Admin posts a message directly into the job's client-contractor chat thread."""
-    require_owner(user)
+    require_staff_or_owner(user)
     await get_job(job_id)
     msg = {
         "id": str(uuid.uuid4()),
@@ -3181,7 +3297,7 @@ class DecisionIn(BaseModel):
 
 @api.post("/owner/contractors/{user_id}/decision")
 async def vet_contractor(user_id: str, body: DecisionIn, user=Depends(current_user)):
-    require_owner(user)
+    require_staff_or_owner(user)
     ts = now().isoformat()
     reason = body.reason.strip()
     set_fields: dict = {
@@ -3213,7 +3329,7 @@ class ContractorReviewActionIn(BaseModel):
 @api.post("/owner/contractors/{user_id}/review-action")
 async def owner_contractor_review_action(user_id: str, body: ContractorReviewActionIn, user=Depends(current_user)):
     """Admin action on contractor rating/dispute review: clear review, suspend/pause contractor, or unpause."""
-    require_owner(user)
+    require_staff_or_owner(user)
     ts = now().isoformat()
     if body.action == "clear":
         patch = {"admin_review_required": False, "admin_review_tier": None, "admin_review_reason": None, "admin_review_cleared_at": ts, "admin_review_cleared_by": user["id"]}
@@ -3310,7 +3426,7 @@ class AssignIn(BaseModel):
 
 @api.post("/owner/jobs/{job_id}/assign")
 async def owner_assign(job_id: str, body: AssignIn, user=Depends(current_user)):
-    require_owner(user)
+    require_staff_or_owner(user)
     contractor = await db.users.find_one({"user_id": body.contractor_id, "vetting_status": "approved"}, {"_id": 0})
     if not contractor:
         raise HTTPException(404, "Approved contractor not found")
@@ -3323,7 +3439,7 @@ class DisputeDecisionIn(BaseModel):
 
 @api.post("/owner/disputes/{job_id}/decision")
 async def decide_dispute(job_id: str, body: DisputeDecisionIn, user=Depends(current_user)):
-    require_owner(user)
+    require_staff_or_owner(user)
     decision = "upheld" if body.uphold else "rejected"
     job = await transition(
         job_id,
@@ -3395,46 +3511,173 @@ async def remove_samples(user=Depends(current_user)):
     return {"removed": res.modified_count}
 
 
-class AdminAuthIn(BaseModel):
+class StaffAuthIn(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class VaultAuthIn(BaseModel):
+    vault_key: Optional[str] = None
     email: Optional[str] = None
     password: Optional[str] = None
     token: Optional[str] = None
 
 
-@api.post("/owner/auth")
-async def owner_auth(body: AdminAuthIn, request: Request, response: Response):
-    # Individual office worker login (Email + Password, requires is_owner=True)
+class Vault2FAIn(BaseModel):
+    challenge_id: str
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+@api.post("/staff/auth")
+async def staff_auth(body: StaffAuthIn, request: Request):
+    """Office Worker / Staff Portal login ONLY. Issues a staff-scoped token (never Super Admin)."""
+    ip = _client_ip(request)
+    _check_ip_rate_limit(ip)
+    email = body.email.strip().lower()
+    user = await db.users.find_one({"email": email}, {"_id": 0})
+    stored_hash = (user or {}).get("password_hash") or _DUMMY_PASSWORD_HASH
+    ok = await run_in_threadpool(_verify_password_sync, body.password, stored_hash)
+    if not user or not user.get("password_hash") or not ok:
+        _record_ip_failure(ip)
+        raise HTTPException(401, "Invalid staff email or password")
+    if not (user.get("is_staff") or user.get("is_owner")):
+        raise HTTPException(403, "This account does not have Staff Portal access")
+    token = _make_staff_token(user["user_id"])
+    return {
+        "token": token,
+        "access_level": "staff",
+        "user": {
+            "user_id": user["user_id"],
+            "name": user.get("name") or "Staff Member",
+            "email": user.get("email"),
+            "is_staff": True,
+            "is_owner": False,
+        },
+    }
+
+
+@api.get("/vault/config")
+async def vault_config(request: Request):
+    """Returns active security layers for the hidden Super Admin Vault (IP-allowlisted)."""
+    _check_vault_ip(request)
+    return {
+        "vault_key_required": bool(_admin_vault_key()),
+        "two_fa_enabled": bool(_admin_2fa_email()),
+        "ip_allowlist_active": bool(_admin_allowed_ips()),
+    }
+
+
+@api.post("/vault/auth")
+async def vault_auth(body: VaultAuthIn, request: Request):
+    """Super Admin Vault authentication with IP allowlist, rate limit, optional Vault Key, and optional Email 2FA."""
+    _check_vault_ip(request)
+    ip = _client_ip(request)
+    _check_ip_rate_limit(ip)
+
+    # Layer 1: Vault Access Key (if configured in Azure App Settings)
+    required_vk = _admin_vault_key()
+    if required_vk:
+        if not body.vault_key or not hmac.compare_digest(body.vault_key.strip(), required_vk):
+            _record_ip_failure(ip)
+            _record_vault_audit("vault_key_failed", ip, "Invalid Vault Access Key")
+            raise HTTPException(401, "Invalid Vault Access Key or credentials")
+
+    # Layer 2: Primary Super Admin credentials
+    actor_name = "Super Admin"
+    actor_email = "admin@groundworkr.local"
+    actor_uid = "local_admin"
     if body.email and body.password is not None:
-        ip = _client_ip(request)
-        _check_ip_rate_limit(ip)
         email = body.email.strip().lower()
         user = await db.users.find_one({"email": email}, {"_id": 0})
         stored_hash = (user or {}).get("password_hash") or _DUMMY_PASSWORD_HASH
         ok = await run_in_threadpool(_verify_password_sync, body.password, stored_hash)
-        if not user or not user.get("password_hash") or not ok:
+        if not user or not user.get("password_hash") or not ok or not user.get("is_owner"):
             _record_ip_failure(ip)
-            raise HTTPException(401, "Invalid worker email or password")
-        if not user.get("is_owner"):
-            raise HTTPException(403, "This account does not have Admin / Office Worker access")
-        sess = await _issue_session(user["user_id"], request, response)
-        return {"token": sess["session_token"], "user": sess["user"]}
-    if body.password is not None:
+            _record_vault_audit("vault_login_failed", ip, f"email={email}")
+            raise HTTPException(401, "Invalid Super Admin credentials")
+        actor_name = user.get("name") or "Super Admin"
+        actor_email = user.get("email") or actor_email
+        actor_uid = user["user_id"]
+    elif body.password is not None:
         secret = _admin_secret()
         if not secret:
-            raise HTTPException(503, "ADMIN_PASSWORD is not configured in backend/.env")
+            raise HTTPException(503, "ADMIN_PASSWORD is not configured")
         if not hmac.compare_digest(body.password, secret):
-            raise HTTPException(401, "Invalid admin password")
-        return {"token": _make_admin_token(), "user": {"name": "Admin Console", "email": "admin@groundworkr.local", "is_owner": True}}
-    if body.token:
+            _record_ip_failure(ip)
+            _record_vault_audit("vault_login_failed", ip, "master_password")
+            raise HTTPException(401, "Invalid Super Admin credentials")
+    elif body.token:
         user = await user_from_auth(f"Bearer {body.token}")
         require_owner(user)
-        return {"token": body.token, "user": public_user(user)}
-    raise HTTPException(400, "Provide worker email + password, admin password, or session token")
+        _record_vault_audit("vault_login_ok", ip, f"token:{user['id']}")
+        return {"token": body.token, "access_level": "super_admin", "user": public_user(user)}
+    else:
+        raise HTTPException(400, "Provide Super Admin credentials")
+
+    # Layer 3: Optional 6-digit Email 2FA (if ADMIN_2FA_EMAIL is configured)
+    two_fa_email = _admin_2fa_email()
+    if two_fa_email:
+        code = f"{secrets.randbelow(1000000):06d}"
+        cid = secrets.token_urlsafe(24)
+        _VAULT_2FA_CODES[cid] = {
+            "code_hash": hashlib.sha256(code.encode()).hexdigest(),
+            "expires_at": now() + timedelta(minutes=10),
+            "ip": ip,
+            "actor_name": actor_name,
+            "actor_email": actor_email,
+            "actor_uid": actor_uid,
+        }
+        try:
+            await send_email(
+                to=[two_fa_email],
+                subject="GroundWorkr Admin Vault — 2FA Verification Code",
+                html=(
+                    f"<p>Your GroundWorkr Super Admin Vault verification code is:</p>"
+                    f"<h2 style='letter-spacing:4px;color:#2F5233'>{code}</h2>"
+                    f"<p>Requested from IP: <code>{ip}</code><br/>This code expires in 10 minutes.</p>"
+                ),
+            )
+        except Exception as exc:
+            logger.error("Failed to send Vault 2FA email: %s", exc)
+        _record_vault_audit("vault_2fa_sent", ip, f"to={two_fa_email}")
+        return {"requires_2fa": True, "challenge_id": cid, "hint": f"{two_fa_email[:2]}***@{two_fa_email.split('@')[-1]}"}
+
+    _record_vault_audit("vault_login_ok", ip, actor_email)
+    return {
+        "token": _make_admin_token(actor_name, actor_email, actor_uid),
+        "access_level": "super_admin",
+        "user": {"user_id": actor_uid, "name": actor_name, "email": actor_email, "is_owner": True},
+    }
+
+
+@api.post("/vault/auth/verify-2fa")
+async def vault_verify_2fa(body: Vault2FAIn, request: Request):
+    _check_vault_ip(request)
+    ip = _client_ip(request)
+    _check_ip_rate_limit(ip)
+    rec = _VAULT_2FA_CODES.get(body.challenge_id)
+    if not rec or rec["expires_at"] < now():
+        _VAULT_2FA_CODES.pop(body.challenge_id, None)
+        _record_ip_failure(ip)
+        raise HTTPException(401, "Verification code expired. Please sign in again.")
+    provided_hash = hashlib.sha256(body.code.strip().encode()).hexdigest()
+    if not hmac.compare_digest(provided_hash, rec["code_hash"]):
+        _record_ip_failure(ip)
+        _record_vault_audit("vault_2fa_failed", ip, "wrong_code")
+        raise HTTPException(401, "Invalid verification code")
+    _VAULT_2FA_CODES.pop(body.challenge_id, None)
+    _record_vault_audit("vault_login_ok", ip, f"2fa:{rec['actor_email']}")
+    return {
+        "token": _make_admin_token(rec["actor_name"], rec["actor_email"], rec["actor_uid"]),
+        "access_level": "super_admin",
+        "user": {"user_id": rec["actor_uid"], "name": rec["actor_name"], "email": rec["actor_email"], "is_owner": True},
+    }
 
 
 @api.get("/owner/dashboard")
 async def owner_dashboard(user=Depends(current_user)):
-    require_owner(user)
+    require_staff_or_owner(user)
+    super_admin = is_super_admin(user)
     if os.environ.get("USE_AZURE_SQL") == "true" and os.environ.get("AZURE_SQL_HOST") and os.environ.get("AZURE_SQL_PASSWORD"):
         db_backend = "azure_sql"
     elif _HAS_AZURE_PG or (os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD")):
@@ -3466,6 +3709,7 @@ async def owner_dashboard(user=Depends(current_user)):
         "email": u.get("email"),
         "role": u.get("role") or "customer",
         "is_owner": bool(u.get("is_owner")),
+        "is_staff": bool(u.get("is_staff")),
         "vetting_status": u.get("vetting_status"),
         "posting_paused": bool(u.get("posting_paused")),
         "rating": u.get("rating", 5.0),
@@ -3519,18 +3763,28 @@ async def owner_dashboard(user=Depends(current_user)):
             "contractor_payouts": contractor_payouts,
             "pending_payouts": pending_payouts,
         },
-        "users": users_out,
+        "users": users_out if super_admin else [],
         "contractors": contractors_out,
-        "payments": payments,
-        "cashouts": cashouts,
+        "payments": payments if super_admin else [],
+        "cashouts": cashouts if super_admin else [],
         "jobs": jobs,
         "disputes": sorted(
             [j for j in jobs if j.get("dispute")],
             key=lambda j: (0 if (j.get("dispute") or {}).get("status") == "open" else 1, -(len(str(j.get("updated_at") or "")))),
         ),
-        "pricing": pricing,
-        "auto_surge": auto_surge,
+        "pricing": pricing if super_admin else None,
+        "auto_surge": auto_surge if super_admin else None,
         "contractor_share": CONTRACTOR_SHARE,
+        "access_level": "super_admin" if super_admin else "staff",
+        "viewer": {"name": user.get("name") or ("Super Admin" if super_admin else "Staff"), "email": user.get("email") or ""},
+        "security_status": ({
+            "portal_slug": "/" + _admin_portal_slug(),
+            "vault_key_enabled": bool(_admin_vault_key()),
+            "ip_allowlist_enabled": bool(_admin_allowed_ips()),
+            "ip_allowlist_count": len(_admin_allowed_ips()),
+            "two_fa_enabled": bool(_admin_2fa_email()),
+            "recent_audit": _VAULT_AUDIT_LOG[:10],
+        } if super_admin else None),
     }
 
 
@@ -3538,6 +3792,7 @@ class OwnerUserUpdateIn(BaseModel):
     role: Optional[Literal["customer", "contractor"]] = None
     posting_paused: Optional[bool] = None
     is_owner: Optional[bool] = None
+    is_staff: Optional[bool] = None
 
 
 @api.patch("/owner/users/{user_id}")
@@ -3592,7 +3847,7 @@ async def owner_update_cashout(cashout_id: str, body: CashoutStatusIn, user=Depe
 # ---------------------------------------------------------------- Admin Full Profile Inspector
 @api.get("/owner/users/{user_id}/profile")
 async def owner_user_profile(user_id: str, user=Depends(current_user)):
-    require_owner(user)
+    require_staff_or_owner(user)
     target = await db.users.find_one({"user_id": user_id}, {"_id": 0})
     if not target:
         raise HTTPException(404, "User not found")
@@ -3806,7 +4061,7 @@ FORECAST_HUBS = [
 @api.get("/owner/surge-forecast")
 async def owner_surge_forecast(user=Depends(current_user)):
     """48-hour snowfall & storm warning scan across Canada & USA — returns ONLY cities with snowfall or a storm warning."""
-    require_owner(user)
+    require_staff_or_owner(user)
     points = list(FORECAST_HUBS)
     recent_jobs = await db.jobs.find(LIVE, {"_id": 0, "lat": 1, "lng": 1, "address": 1}).sort("created_at", -1).to_list(30)
     for j in recent_jobs:
@@ -3933,14 +4188,52 @@ async def boot() -> None:
 
 
 ADMIN_HTML = ROOT_DIR / "admin" / "index.html"
+LANDING_HTML = ROOT_DIR / "admin" / "landing.html"
+
+
+def _render_portal_html(portal_mode: str) -> HTMLResponse:
+    if not ADMIN_HTML.exists():
+        raise HTTPException(404, "Console not found")
+    html = ADMIN_HTML.read_text(encoding="utf-8")
+    inject = f'<script>window.__GW_PORTAL__ = "{portal_mode}";</script>'
+    html = html.replace("</head>", f"  {inject}\n</head>", 1)
+    return HTMLResponse(
+        content=html,
+        headers={
+            "X-Robots-Tag": "noindex, nofollow, noarchive",
+            "X-Frame-Options": "DENY",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+        },
+    )
 
 
 @app.get("/", include_in_schema=False)
+async def public_landing():
+    if LANDING_HTML.exists():
+        return FileResponse(LANDING_HTML)
+    return HTMLResponse("<h1>GroundWorkr</h1>")
+
+
 @app.get("/admin", include_in_schema=False)
-async def admin_page():
-    if not ADMIN_HTML.exists():
-        raise HTTPException(404, "Admin console not found")
-    return FileResponse(ADMIN_HTML)
+async def hidden_admin_decoy():
+    # Admin console is intentionally not exposed at /admin
+    raise HTTPException(404, "Not found")
+
+
+@app.get("/staff", include_in_schema=False)
+async def staff_portal_page():
+    return _render_portal_html("staff")
+
+
+@app.get("/{portal_slug}", include_in_schema=False)
+async def hidden_vault_portal(portal_slug: str, request: Request):
+    # Hidden Super Admin Vault — only matches ADMIN_PORTAL_SLUG (default: gw-vault-9x4k)
+    if portal_slug != _admin_portal_slug():
+        raise HTTPException(404, "Not found")
+    _check_vault_ip(request)
+    return _render_portal_html("vault")
 
 
 app.include_router(api)

@@ -2,7 +2,7 @@ const { app, BrowserWindow, Menu, shell, dialog } = require("electron");
 const path = require("path");
 const fs = require("fs");
 
-const DEFAULT_URL = "https://groundworkr.com";
+const DEFAULT_URL = "https://groundworkr.com/staff";
 const CONFIG_FILE = path.join(app.getPath("userData"), "groundworkr-admin-config.json");
 
 function readConfig() {
@@ -67,9 +67,9 @@ function createWindow() {
       submenu: [
         { label: "Reload Console", accelerator: "CmdOrCtrl+R", click: () => mainWindow.reload() },
         {
-          label: "Sign Out Worker",
+          label: "Sign Out",
           click: async () => {
-            await mainWindow.webContents.executeJavaScript('localStorage.removeItem("yh_admin_token"); location.reload();');
+            await mainWindow.webContents.executeJavaScript('localStorage.removeItem("gw_staff_token"); localStorage.removeItem("gw_vault_token"); localStorage.removeItem("yh_admin_token"); location.reload();');
           },
         },
         { type: "separator" },

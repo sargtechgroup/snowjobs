@@ -48,6 +48,62 @@
       min-height: 100vh;
     }
 
+    /* Vault dark-emerald security theme for Super Admin login */
+    .login-wrap.vault-mode {
+      background: radial-gradient(circle at top right, #16291A 0%, #0D1510 65%);
+    }
+    .login-wrap.vault-mode .login-card {
+      background: #141E17;
+      border-color: #253A2B;
+      color: #F3F6F4;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .login-wrap.vault-mode .brand-mark { color: #A6D9AE; }
+    .login-wrap.vault-mode p.sub { color: #9CB0A0; }
+    .login-wrap.vault-mode label.field-label { color: #B4C6B8; }
+    .login-wrap.vault-mode input[type="text"],
+    .login-wrap.vault-mode input[type="email"],
+    .login-wrap.vault-mode input[type="password"] {
+      background: #0F1712;
+      border-color: #2A4030;
+      color: #F3F6F4;
+    }
+    .login-wrap.vault-mode input:focus { border-color: #6BBF79; }
+    .login-wrap.vault-mode .auth-tabs { background: #0E1611; }
+    .login-wrap.vault-mode .auth-tab { color: #8FA394; }
+    .login-wrap.vault-mode .auth-tab.active { background: #1E3124; color: #FFFFFF; }
+    .vault-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-top: 10px;
+    }
+    .vault-badge.vault { background: rgba(107, 191, 121, 0.16); color: #8EE09C; border: 1px solid rgba(107, 191, 121, 0.35); }
+    .vault-badge.staff { background: var(--brand-soft); color: var(--brand); border: 1px solid var(--brand-tint); }
+    .vault-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .vault-pill {
+      font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px;
+      background: rgba(255,255,255,0.06); color: #B7CBB9; border: 1px solid #2A4030;
+    }
+    input[type="email"] {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 14px;
+      color: var(--ink);
+      background: var(--surface-card);
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
     /* Login screen */
     .login-wrap {
       min-height: 100vh;
@@ -443,32 +499,62 @@
     <div class="login-card">
       <div class="brand-mark">
         <img src="/logo.png" alt="GroundWorkr" style="width:34px;height:34px;border-radius:8px;object-fit:cover;" />
-        <span>GroundWorkr Admin</span>
+        <span id="loginBrandTitle">GroundWorkr Staff</span>
       </div>
-      <h1>Sign in to Admin Console</h1>
-      <p class="sub">Manage payments, payouts, users, contractors, and jobs.</p>
+      <div><span id="loginPortalBadge" class="vault-badge staff">Office &amp; Dispatch Portal</span></div>
+      <h1 id="loginHeading">Staff Sign In</h1>
+      <p id="loginSub" class="sub">Sign in with your GroundWorkr staff email and password.</p>
+      <div id="vaultSecurityPills" class="vault-pills" style="display:none;"></div>
 
-      <div class="auth-tabs">
-        <button class="auth-tab active" data-auth-mode="worker" type="button">Worker Login</button>
-        <button class="auth-tab" data-auth-mode="password" type="button">Admin Password</button>
+      <!-- Only visible in Super Admin Vault mode -->
+      <div id="vaultAuthTabs" class="auth-tabs" style="display:none;grid-template-columns:1fr 1fr 1fr;">
+        <button class="auth-tab active" data-auth-mode="password" type="button">Master Password</button>
+        <button class="auth-tab" data-auth-mode="admin_email" type="button">Admin Email</button>
         <button class="auth-tab" data-auth-mode="token" type="button">Token</button>
       </div>
 
       <form id="loginForm">
-        <div id="workerField">
-          <label class="field-label" for="workerEmail">Worker Email</label>
-          <input id="workerEmail" type="email" placeholder="worker@groundworkr.com" autocomplete="username" />
+        <!-- Staff Portal: Email + Password ONLY -->
+        <div id="staffField">
+          <label class="field-label" for="workerEmail">Staff Email</label>
+          <input id="workerEmail" type="email" placeholder="name@groundworkr.com" autocomplete="username" />
           <label class="field-label" for="workerPassword" style="margin-top:10px;">Password</label>
           <input id="workerPassword" type="password" placeholder="Enter your password" autocomplete="current-password" />
         </div>
+
+        <!-- Super Admin Vault: Optional Layer-1 Vault Access Key -->
+        <div id="vaultKeyWrap" style="display:none;margin-bottom:12px;">
+          <label class="field-label" for="vaultKey">Vault Access Key</label>
+          <input id="vaultKey" type="password" placeholder="Enter secret ADMIN_VAULT_KEY" autocomplete="off" />
+        </div>
+
+        <!-- Super Admin Vault: Master Password -->
         <div id="passwordField" style="display:none;">
           <label class="field-label" for="adminPassword">Master Admin Password</label>
           <input id="adminPassword" type="password" placeholder="Enter ADMIN_PASSWORD" autocomplete="current-password" />
         </div>
-        <div id="tokenField" style="display:none;">
-          <label class="field-label" for="sessionToken">Owner Bearer Session Token</label>
-          <input id="sessionToken" type="text" placeholder="e.g. test_session_owner" />
+
+        <!-- Super Admin Vault: Admin Email + Password -->
+        <div id="adminEmailField" style="display:none;">
+          <label class="field-label" for="adminEmail">Super Admin Email</label>
+          <input id="adminEmail" type="email" placeholder="owner@groundworkr.com" autocomplete="username" />
+          <label class="field-label" for="adminEmailPassword" style="margin-top:10px;">Password</label>
+          <input id="adminEmailPassword" type="password" placeholder="Enter your password" autocomplete="current-password" />
         </div>
+
+        <!-- Super Admin Vault: Bearer Token -->
+        <div id="tokenField" style="display:none;">
+          <label class="field-label" for="sessionToken">Super Admin Session Token</label>
+          <input id="sessionToken" type="text" placeholder="Enter vault session token" />
+        </div>
+
+        <!-- Super Admin Vault: Step 2 Email 2FA -->
+        <div id="vault2faField" style="display:none;">
+          <p id="vault2faHint" class="sub" style="margin:0 0 10px 0;"></p>
+          <label class="field-label" for="vault2faCode">6-Digit Verification Code</label>
+          <input id="vault2faCode" type="text" inputmode="numeric" maxlength="6" placeholder="123456" autocomplete="one-time-code" />
+        </div>
+
         <div style="margin-top:16px;">
           <button id="loginBtn" class="btn btn-primary btn-block" type="submit">Sign In</button>
         </div>
@@ -485,19 +571,19 @@
           <img src="/logo.png" alt="GroundWorkr" style="width:34px;height:34px;border-radius:8px;object-fit:cover;" />
           <span>GroundWorkr</span>
         </div>
-        <div class="sidebar-sub">Operations &amp; Admin</div>
+        <div id="sidebarSub" class="sidebar-sub">Operations &amp; Admin</div>
       </div>
 
       <nav class="nav-list">
         <button class="nav-item active" data-tab="overview" type="button">
           <span>Overview</span>
         </button>
-        <button class="nav-item" data-tab="payments" type="button">
+        <button class="nav-item super-admin-only" data-tab="payments" type="button">
           <span>Payments &amp; Payouts</span>
           <span id="navPaymentsCount" class="nav-count">0</span>
         </button>
-        <button class="nav-item" data-tab="users" type="button">
-          <span>Users</span>
+        <button class="nav-item super-admin-only" data-tab="users" type="button">
+          <span>Users &amp; Staff</span>
           <span id="navUsersCount" class="nav-count">0</span>
         </button>
         <button class="nav-item" data-tab="contractors" type="button">
@@ -508,7 +594,7 @@
           <span>Jobs &amp; Disputes</span>
           <span id="navJobsCount" class="nav-count">0</span>
         </button>
-        <button class="nav-item" data-tab="pricing" type="button">
+        <button class="nav-item super-admin-only" data-tab="pricing" type="button">
           <span>Pricing &amp; Surge</span>
         </button>
         <button class="nav-item" data-tab="forecast" type="button">
@@ -521,7 +607,7 @@
           <span class="dot"></span>
           <span>Checking DB…</span>
         </div>
-        <a href="/docs" target="_blank" class="btn btn-outline btn-sm" style="text-decoration:none;">API Docs (/docs)</a>
+        <a href="/docs" target="_blank" class="btn btn-outline btn-sm super-admin-only" style="text-decoration:none;">API Docs (/docs)</a>
         <button id="logoutBtn" class="btn btn-outline btn-sm" type="button">Sign Out</button>
       </div>
     </aside>
@@ -534,7 +620,7 @@
         </div>
         <div class="topbar-actions">
           <button id="refreshBtn" class="btn btn-outline" type="button">Refresh</button>
-          <button id="snowCheckBtn" class="btn btn-primary" type="button">Run Snow Check</button>
+          <button id="snowCheckBtn" class="btn btn-primary super-admin-only" type="button">Run Snow Check</button>
         </div>
       </div>
 
@@ -547,12 +633,12 @@
       <!-- OVERVIEW -->
       <section id="tab-overview" class="section-view active">
         <div class="kpi-grid">
-          <div class="kpi-card">
+          <div class="kpi-card super-admin-only">
             <div class="kpi-label">Gross Revenue</div>
             <div id="kpiRevenue" class="kpi-value">$0.00</div>
             <div id="kpiPlatformFees" class="kpi-sub">Platform fees: $0.00</div>
           </div>
-          <div class="kpi-card">
+          <div class="kpi-card super-admin-only">
             <div class="kpi-label">Pending Payouts</div>
             <div id="kpiPendingPayouts" class="kpi-value">$0.00</div>
             <div id="kpiPaidPayouts" class="kpi-sub">Paid out: $0.00</div>
@@ -567,6 +653,16 @@
             <div id="kpiPendingContractors" class="kpi-value">0</div>
             <div id="kpiJobsSub" class="kpi-sub">0 total jobs</div>
           </div>
+        </div>
+
+        <div id="vaultSecurityCard" class="card super-admin-only" style="display:none;">
+          <div class="card-header">
+            <div>
+              <h2>Super Admin Vault Security</h2>
+              <div class="sub">Active protection layers and recent Vault sign-in audit trail.</div>
+            </div>
+          </div>
+          <div id="vaultSecurityBody" style="font-size:13px;"></div>
         </div>
 
         <div class="card">
@@ -961,13 +1057,18 @@
   <div id="toastStack" class="toast-stack"></div>
 
   <script>
-    const TOKEN_KEY = "yh_admin_token";
+    const PORTAL_MODE = window.__GW_PORTAL__ || "staff";
+    const IS_VAULT = PORTAL_MODE === "vault";
+    const TOKEN_KEY = IS_VAULT ? "gw_vault_token" : "gw_staff_token";
     let state = {
       token: localStorage.getItem(TOKEN_KEY) || "",
-      authMode: "worker",
+      authMode: IS_VAULT ? "password" : "staff",
       tab: "overview",
       contractorFilter: "all",
       data: null,
+      accessLevel: IS_VAULT ? "super_admin" : "staff",
+      vaultConfig: { vault_key_required: false, two_fa_enabled: false, ip_allowlist_active: false },
+      twoFaChallengeId: "",
     };
 
     const $ = (id) => document.getElementById(id);
@@ -995,36 +1096,103 @@
       let json = {};
       try { json = text ? JSON.parse(text) : {}; } catch { json = { detail: text }; }
       if (!res.ok) {
-        if (res.status === 401 && path !== "/api/owner/auth") signOut();
+        if (res.status === 401 && !path.startsWith("/api/staff/auth") && !path.startsWith("/api/vault/auth")) signOut();
         throw new Error(json.detail || `Request failed (${res.status})`);
       }
       return json;
+    }
+
+    function applyAccessVisibility() {
+      const isSuper = state.accessLevel === "super_admin";
+      document.querySelectorAll(".super-admin-only").forEach((el) => {
+        el.style.display = isSuper ? "" : "none";
+      });
+      $("sidebarSub").textContent = isSuper ? "Super Admin Vault" : "Staff Operations";
     }
 
     function showApp() {
       $("loginView").style.display = "none";
       $("appShell").style.display = "flex";
       $("appShell").classList.add("open");
+      applyAccessVisibility();
     }
 
     function signOut() {
       state.token = "";
       state.data = null;
+      state.twoFaChallengeId = "";
       localStorage.removeItem(TOKEN_KEY);
       $("appShell").style.display = "none";
       $("appShell").classList.remove("open");
       $("loginView").style.display = "flex";
+      syncLoginFields();
     }
 
-    // Auth mode switch
+    function syncLoginFields() {
+      if (!IS_VAULT) {
+        $("staffField").style.display = "block";
+        $("vaultKeyWrap").style.display = "none";
+        $("passwordField").style.display = "none";
+        $("adminEmailField").style.display = "none";
+        $("tokenField").style.display = "none";
+        $("vault2faField").style.display = "none";
+        $("loginBtn").textContent = "Sign In to Staff Portal";
+        return;
+      }
+      if (state.twoFaChallengeId) {
+        $("staffField").style.display = "none";
+        $("vaultKeyWrap").style.display = "none";
+        $("passwordField").style.display = "none";
+        $("adminEmailField").style.display = "none";
+        $("tokenField").style.display = "none";
+        $("vaultAuthTabs").style.display = "none";
+        $("vault2faField").style.display = "block";
+        $("loginBtn").textContent = "Verify 6-Digit Code";
+        return;
+      }
+      $("staffField").style.display = "none";
+      $("vault2faField").style.display = "none";
+      $("vaultAuthTabs").style.display = "grid";
+      $("vaultKeyWrap").style.display = state.vaultConfig.vault_key_required ? "block" : "none";
+      $("passwordField").style.display = state.authMode === "password" ? "block" : "none";
+      $("adminEmailField").style.display = state.authMode === "admin_email" ? "block" : "none";
+      $("tokenField").style.display = state.authMode === "token" ? "block" : "none";
+      $("loginBtn").textContent = "Unlock Super Admin Vault";
+    }
+
+    // Configure portal appearance immediately
+    (function initPortalUI() {
+      if (IS_VAULT) {
+        document.title = "GroundWorkr — Super Admin Vault";
+        $("loginView").classList.add("vault-mode");
+        $("loginBrandTitle").textContent = "GroundWorkr Vault";
+        $("loginPortalBadge").className = "vault-badge vault";
+        $("loginPortalBadge").textContent = "Restricted Super Admin Vault";
+        $("loginHeading").textContent = "Super Admin Authentication";
+        $("loginSub").textContent = "Protected control plane for financials, pricing, surge rules, and staff permissions.";
+        fetch("/api/vault/config").then((r) => r.ok ? r.json() : {}).then((cfg) => {
+          state.vaultConfig = cfg || {};
+          const pills = ['<span class="vault-pill">Hidden URL</span>', '<span class="vault-pill">Rate Limited</span>'];
+          if (cfg.vault_key_required) pills.push('<span class="vault-pill">Vault Key Active</span>');
+          if (cfg.ip_allowlist_active) pills.push('<span class="vault-pill">IP Allowlist Active</span>');
+          if (cfg.two_fa_enabled) pills.push('<span class="vault-pill">Email 2FA Active</span>');
+          $("vaultSecurityPills").innerHTML = pills.join("");
+          $("vaultSecurityPills").style.display = "flex";
+          syncLoginFields();
+        }).catch(() => syncLoginFields());
+      } else {
+        document.title = "GroundWorkr — Staff Portal";
+      }
+      syncLoginFields();
+    })();
+
+    // Vault auth mode switch
     document.querySelectorAll(".auth-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
         state.authMode = btn.dataset.authMode;
         document.querySelectorAll(".auth-tab").forEach((b) => b.classList.toggle("active", b === btn));
-        $("workerField").style.display = state.authMode === "worker" ? "block" : "none";
-        $("passwordField").style.display = state.authMode === "password" ? "block" : "none";
-        $("tokenField").style.display = state.authMode === "token" ? "block" : "none";
         $("loginError").style.display = "none";
+        syncLoginFields();
       });
     });
 
@@ -1033,13 +1201,45 @@
       $("loginError").style.display = "none";
       $("loginBtn").disabled = true;
       try {
-        const body = state.authMode === "worker"
-          ? { email: $("workerEmail").value.trim(), password: $("workerPassword").value }
-          : state.authMode === "password"
-            ? { password: $("adminPassword").value }
-            : { token: $("sessionToken").value.trim() };
-        const res = await apiFetch("/api/owner/auth", { method: "POST", body: JSON.stringify(body) });
+        let res;
+        if (!IS_VAULT) {
+          res = await apiFetch("/api/staff/auth", {
+            method: "POST",
+            body: JSON.stringify({
+              email: $("workerEmail").value.trim(),
+              password: $("workerPassword").value,
+            }),
+          });
+        } else if (state.twoFaChallengeId) {
+          res = await apiFetch("/api/vault/auth/verify-2fa", {
+            method: "POST",
+            body: JSON.stringify({
+              challenge_id: state.twoFaChallengeId,
+              code: $("vault2faCode").value.trim(),
+            }),
+          });
+          state.twoFaChallengeId = "";
+        } else {
+          const body = { vault_key: $("vaultKey").value.trim() || undefined };
+          if (state.authMode === "password") {
+            body.password = $("adminPassword").value;
+          } else if (state.authMode === "admin_email") {
+            body.email = $("adminEmail").value.trim();
+            body.password = $("adminEmailPassword").value;
+          } else {
+            body.token = $("sessionToken").value.trim();
+          }
+          res = await apiFetch("/api/vault/auth", { method: "POST", body: JSON.stringify(body) });
+          if (res.requires_2fa) {
+            state.twoFaChallengeId = res.challenge_id;
+            $("vault2faHint").textContent = `A 6-digit verification code was emailed to ${res.hint}.`;
+            $("vault2faCode").value = "";
+            syncLoginFields();
+            return;
+          }
+        }
         state.token = res.token;
+        state.accessLevel = res.access_level || (IS_VAULT ? "super_admin" : "staff");
         localStorage.setItem(TOKEN_KEY, state.token);
         showApp();
         await loadDashboard();
@@ -1122,6 +1322,28 @@
     function renderAll() {
       const d = state.data;
       if (!d) return;
+      state.accessLevel = d.access_level || state.accessLevel;
+      applyAccessVisibility();
+
+      // Vault Security Status card (Super Admin only)
+      if (d.security_status && state.accessLevel === "super_admin") {
+        const sec = d.security_status;
+        $("vaultSecurityCard").style.display = "block";
+        const auditRows = (sec.recent_audit || []).slice(0, 5).map((a) =>
+          `<div class="cell-sub">${fmtDate(a.at)} &middot; <strong>${esc(a.event)}</strong> &middot; IP ${esc(a.ip)} ${a.detail ? `(${esc(a.detail)})` : ""}</div>`
+        ).join("") || `<div class="cell-sub">No recent vault events logged since server start.</div>`;
+        $("vaultSecurityBody").innerHTML = `
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <span class="badge badge-green">Hidden Vault URL: ${esc(sec.portal_slug)}</span>
+            <span class="badge ${sec.vault_key_enabled ? "badge-green" : "badge-yellow"}">Vault Access Key: ${sec.vault_key_enabled ? "Enabled" : "Not Set (ADMIN_VAULT_KEY)"}</span>
+            <span class="badge ${sec.ip_allowlist_enabled ? "badge-green" : "badge-yellow"}">IP Allowlist: ${sec.ip_allowlist_enabled ? sec.ip_allowlist_count + " IP(s)" : "Open (ADMIN_ALLOWED_IPS)"}</span>
+            <span class="badge ${sec.two_fa_enabled ? "badge-green" : "badge-yellow"}">Email 2FA: ${sec.two_fa_enabled ? "Enabled" : "Not Set (ADMIN_2FA_EMAIL)"}</span>
+          </div>
+          <div style="border-top:1px solid var(--border);padding-top:8px;">
+            <div style="font-weight:700;margin-bottom:4px;">Recent Vault Audit Log</div>
+            ${auditRows}
+          </div>`;
+      }
 
       // DB status
       const dbOk = d.db_status && d.db_status.connected;
@@ -1158,11 +1380,13 @@
       $("navJobsCount").textContent = d.jobs.length;
 
       renderOverview();
-      renderPayments();
-      renderUsers();
+      if (state.accessLevel === "super_admin") {
+        renderPayments();
+        renderUsers();
+        renderPricing();
+      }
       renderContractors();
       renderJobs();
-      renderPricing();
     }
 
     function renderOverview() {
@@ -1284,7 +1508,8 @@
             </td>
             <td>
               <div class="actions-row">
-                ${u.is_owner ? '<span class="badge badge-brand">Owner</span>' : ""}
+                ${u.is_owner ? '<span class="badge badge-brand">Super Admin</span>' : ""}
+                ${u.is_staff ? '<span class="badge badge-blue">Staff</span>' : ""}
                 ${u.posting_paused ? '<span class="badge badge-red">Paused</span>' : '<span class="badge badge-green">Active</span>'}
                 ${u.has_card ? '<span class="badge badge-blue">Card Saved</span>' : ""}
                 ${u.payouts_enabled ? '<span class="badge badge-green">Bank Ready</span>' : ""}
@@ -1300,8 +1525,11 @@
                 <button class="btn ${u.posting_paused ? "btn-success" : "btn-danger"} btn-sm" onclick="pauseUser('${esc(u.user_id)}', ${!u.posting_paused})">
                   ${u.posting_paused ? "Unpause" : "Pause"}
                 </button>
+                <button class="btn btn-outline btn-sm" onclick="updateUser('${esc(u.user_id)}', { is_staff: ${!u.is_staff} })">
+                  ${u.is_staff ? "Remove Staff" : "Make Staff"}
+                </button>
                 <button class="btn btn-outline btn-sm" onclick="updateUser('${esc(u.user_id)}', { is_owner: ${!u.is_owner} })">
-                  ${u.is_owner ? "Remove Owner" : "Make Owner"}
+                  ${u.is_owner ? "Remove Admin" : "Make Admin"}
                 </button>
               </div>
             </td>

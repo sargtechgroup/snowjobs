@@ -275,10 +275,18 @@ class Database:
         if self._pool is None:
             async with self._lock:
                 if self._pool is None:
-                    self._pool = await asyncpg.create_pool(
-                        host=os.environ["POSTGRES_HOST"], port=int(os.environ.get("POSTGRES_PORT") or 5432),
-                        database=os.environ["POSTGRES_DB"], user=os.environ["POSTGRES_USER"],
-                        password=os.environ["POSTGRES_PASSWORD"], min_size=1, max_size=8, command_timeout=30)
+                    host = os.environ["POSTGRES_HOST"]
+                    ssl_mode = (os.environ.get("POSTGRES_SSL") or "").strip().lower()
+                    if not ssl_mode and (host.endswith(".postgres.database.azure.com") or host.endswith(".neon.tech") or host.endswith(".supabase.co")):
+                        ssl_mode = "require"
+                    kwargs: dict[str, Any] = {
+                        "host": host, "port": int(os.environ.get("POSTGRES_PORT") or 5432),
+                        "database": os.environ["POSTGRES_DB"], "user": os.environ["POSTGRES_USER"],
+                        "password": os.environ["POSTGRES_PASSWORD"], "min_size": 1, "max_size": 8, "command_timeout": 30,
+                    }
+                    if ssl_mode and ssl_mode != "disable":
+                        kwargs["ssl"] = ssl_mode
+                    self._pool = await asyncpg.create_pool(**kwargs)
         return self._pool
 
     async def ensure_table(self, name: str) -> None:

@@ -39,6 +39,7 @@ export default function Paywall() {
     setConfirm(null);
     try {
       await purchase(pkg);
+      await api("/subscription/sync", { method: "POST" }).catch(() => {});
       toast("You're a GroundWorkr Plus member", "success");
     } catch (e: any) {
       if (e?.userCancelled) return;
@@ -49,6 +50,7 @@ export default function Paywall() {
   const doRestore = async () => {
     try {
       await restore();
+      await api("/subscription/sync", { method: "POST" }).catch(() => {});
       toast("Purchases restored", "success");
     } catch (e: any) {
       toast(e?.message ?? "Could not restore purchases", "error");

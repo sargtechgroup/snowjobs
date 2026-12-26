@@ -860,6 +860,27 @@ async def sync_revenuecat_subscription(user=Depends(current_user)):
     return {"is_premium": active, "entitlement": "pro", "expires_date": exp_str}
 
 
+@api.post("/webhooks/revenuecat", include_in_schema=False)
+async def revenuecat_webhook(request: Request, authorization: str = Header(None)):
+    """Receive RevenueCat subscription lifecycle events (renewals, cancellations, expirations)."""
+    expected = (os.environ.get("REVENUECAT_WEBHOOK_SECRET") or os.environ.get("REVENUECAT_SECRET_KEY") or "").strip()
+    if expected:
+        provided = (authorization or "").replace("Bearer ", "").strip()
+        if not hmac.compare_digest(provided, expected):
+            raise HTTPException(401, "Invalid webhook authorization")
+    payload = await request.json()
+    ev = payload.get("event") or {}
+    uid = ev.get("app_user_id")
+    ev_type = str(ev.get("type") or "").upper()
+    if not uid:
+        return {"ok": True}
+    if ev_type in ("INITIAL_PURCHASE", "RENEWAL", "UNCANCELLATION", "NON_RENEWING_PURCHASE"):
+        await db.users.update_one({"user_id": uid}, {"$set": {"is_premium": True, "revenuecat_synced_at": now().isoformat()}})
+    elif ev_type in ("EXPIRATION", "BILLING_ISSUE"):
+        await db.users.update_one({"user_id": uid}, {"$set": {"is_premium": False, "revenuecat_synced_at": now().isoformat()}})
+    return {"ok": True, "event": ev_type}
+
+
 @api.post("/auth/logout")
 async def logout(request: Request, response: Response, authorization: str = Header(None)):
     token = request.cookies.get("session_token") or (authorization[7:] if authorization and authorization.startswith("Bearer ") else None)

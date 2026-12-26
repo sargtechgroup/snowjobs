@@ -360,6 +360,181 @@ async def auth_session(body: SessionIn, request: Request, response: Response):
     return {"session_token": token, "user": public_user(user)}
 
 
+# ---------------------------------------------------------------- Email + Password Auth (scrypt KDF + lockout)
+SCRYPT_N = 16384
+SCRYPT_R = 8
+SCRYPT_P = 1
+SCRYPT_DKLEN = 64
+MAX_FAILED_LOGINS = 5
+LOCKOUT_MINUTES = 15
+_ip_failures: dict[str, list[float]] = {}
+
+
+def _hash_password_sync(password: str) -> str:
+    salt = os.urandom(16)
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=SCRYPT_DKLEN)
+    return f"scrypt${SCRYPT_N}${SCRYPT_R}${SCRYPT_P}${salt.hex()}${dk.hex()}"
+
+
+def _verify_password_sync(password: str, stored: str) -> bool:
+    try:
+        scheme, n_s, r_s, p_s, salt_hex, hash_hex = stored.split("$")
+        if scheme != "scrypt":
+            return False
+        dk = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=bytes.fromhex(salt_hex),
+            n=int(n_s),
+            r=int(r_s),
+            p=int(p_s),
+            dklen=len(bytes.fromhex(hash_hex)),
+        )
+        return hmac.compare_digest(dk, bytes.fromhex(hash_hex))
+    except Exception:
+        return False
+
+
+_DUMMY_PASSWORD_HASH = _hash_password_sync("Dummy!Pass123456")
+
+
+def _validate_password_strength(password: str) -> None:
+    if len(password) < 10 or len(password) > 128:
+        raise HTTPException(400, "Password must be between 10 and 128 characters")
+    if not any(c.isupper() for c in password):
+        raise HTTPException(400, "Password must include at least one uppercase letter")
+    if not any(c.islower() for c in password):
+        raise HTTPException(400, "Password must include at least one lowercase letter")
+    if not any(c.isdigit() for c in password):
+        raise HTTPException(400, "Password must include at least one number")
+    if not any(not c.isalnum() for c in password):
+        raise HTTPException(400, "Password must include at least one special character (e.g. !@#$%)")
+
+
+def _client_ip(request: Request) -> str:
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return fwd or (request.client.host if request.client else "unknown")
+
+
+def _check_ip_rate_limit(ip: str) -> None:
+    cutoff = now().timestamp() - LOCKOUT_MINUTES * 60
+    hits = [t for t in _ip_failures.get(ip, []) if t > cutoff]
+    _ip_failures[ip] = hits
+    if len(hits) >= 20:
+        raise HTTPException(429, "Too many sign-in attempts. Please wait 15 minutes and try again.")
+
+
+def _record_ip_failure(ip: str) -> None:
+    _ip_failures.setdefault(ip, []).append(now().timestamp())
+
+
+async def _issue_session(user_id: str, request: Request, response: Response) -> dict:
+    token = secrets.token_urlsafe(48)
+    await db.user_sessions.update_one(
+        {"session_token": token},
+        {"$set": {"session_token": token, "user_id": user_id, "expires_at": now() + timedelta(days=7), "created_at": now()}},
+        upsert=True,
+    )
+    if request.headers.get("origin"):
+        is_https = (request.headers.get("x-forwarded-proto") or request.url.scheme) == "https"
+        response.set_cookie(
+            "session_token",
+            token,
+            httponly=True,
+            secure=is_https,
+            samesite="none" if is_https else "lax",
+            path="/",
+            max_age=7 * 24 * 3600,
+        )
+    user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    return {"session_token": token, "user": public_user(user)}
+
+
+class EmailRegisterIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=10, max_length=128)
+    role: Optional[Literal["customer", "contractor"]] = None
+
+
+class EmailLoginIn(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
+@api.post("/auth/register")
+async def auth_register(body: EmailRegisterIn, request: Request, response: Response):
+    ip = _client_ip(request)
+    _check_ip_rate_limit(ip)
+    email = body.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(400, "Please enter a valid email address")
+    name = body.name.strip()
+    if len(name) < 2:
+        raise HTTPException(400, "Please enter your name")
+    _validate_password_strength(body.password)
+
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing:
+        if existing.get("password_hash"):
+            raise HTTPException(409, "An account with this email already exists. Please sign in.")
+        raise HTTPException(409, "An account with this email already exists. Please sign in with Google.")
+
+    pw_hash = await run_in_threadpool(_hash_password_sync, body.password)
+    user_id = f"user_{uuid.uuid4().hex[:12]}"
+    is_owner = not await db.users.find_one({"is_owner": True, "is_demo": {"$ne": True}})
+    initial_role = "customer" if body.role == "customer" else None
+    await db.users.insert_one({
+        "user_id": user_id,
+        "email": email,
+        "name": name,
+        "picture": None,
+        "role": initial_role,
+        "is_owner": is_owner,
+        "password_hash": pw_hash,
+        "auth_provider": "email",
+        "failed_login_attempts": 0,
+        "locked_until": None,
+        "created_at": now(),
+    })
+    return await _issue_session(user_id, request, response)
+
+
+@api.post("/auth/login")
+async def auth_login(body: EmailLoginIn, request: Request, response: Response):
+    ip = _client_ip(request)
+    _check_ip_rate_limit(ip)
+    email = body.email.strip().lower()
+    user = await db.users.find_one({"email": email}, {"_id": 0})
+
+    if user and user.get("locked_until"):
+        locked = user["locked_until"]
+        if isinstance(locked, str):
+            locked = datetime.fromisoformat(locked)
+        if locked.tzinfo is None:
+            locked = locked.replace(tzinfo=timezone.utc)
+        if locked > now():
+            mins = max(1, int((locked - now()).total_seconds() // 60) + 1)
+            raise HTTPException(429, f"Account temporarily locked after too many failed attempts. Try again in {mins} min.")
+
+    stored_hash = (user or {}).get("password_hash") or _DUMMY_PASSWORD_HASH
+    ok = await run_in_threadpool(_verify_password_sync, body.password, stored_hash)
+    if not user or not user.get("password_hash") or not ok:
+        _record_ip_failure(ip)
+        if user and user.get("password_hash"):
+            attempts = int(user.get("failed_login_attempts") or 0) + 1
+            upd: dict = {"failed_login_attempts": attempts}
+            if attempts >= MAX_FAILED_LOGINS:
+                upd["locked_until"] = (now() + timedelta(minutes=LOCKOUT_MINUTES)).isoformat()
+            await db.users.update_one({"user_id": user["user_id"]}, {"$set": upd})
+        raise HTTPException(401, "Invalid email or password")
+
+    await db.users.update_one(
+        {"user_id": user["user_id"]},
+        {"$set": {"failed_login_attempts": 0, "locked_until": None, "last_login_at": now().isoformat()}},
+    )
+    return await _issue_session(user["user_id"], request, response)
+
+
 @api.get("/auth/me")
 async def me(user=Depends(current_user)):
     return public_user(user)

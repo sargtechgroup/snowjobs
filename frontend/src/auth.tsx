@@ -14,6 +14,9 @@ WebBrowser.maybeCompleteAuthSession();
 type Ctx = {
   user: User | null | undefined; // undefined = loading
   signIn: (role: Role) => Promise<void>;
+  signInWithEmail: (email: string, password: string, role: Role) => Promise<void>;
+  registerWithEmail: (name: string, email: string, password: string, role: Role) => Promise<void>;
+  clearError: () => void;
   wantRole: Role | null; // role picked on the login screen that still needs the role screen
   setWantRole: (r: Role | null) => void;
   signOut: () => Promise<void>;
@@ -204,6 +207,61 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const completeAuth = useCallback(async (sessionToken: string, initialUser: User, want: Role | null) => {
+    await storage.secureSet(TOKEN_KEY, sessionToken);
+    setToken(sessionToken);
+    let u: User = initialUser;
+    if (want && want !== u.role) {
+      if (want === "customer" || u.contractor_ack) {
+        u = await api<User>("/users/role", { body: { role: want } });
+      } else {
+        setWantRole("contractor");
+      }
+    }
+    setUserState(u);
+    setError(null);
+  }, []);
+
+  const signInWithEmail = async (email: string, password: string, role: Role) => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`${BACKEND}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim(), password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Invalid email or password");
+      await completeAuth(data.session_token, data.user, role);
+    } catch (e: any) {
+      setError(e?.message || "We couldn't sign you in. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const registerWithEmail = async (name: string, email: string, password: string, role: Role) => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`${BACKEND}/api/auth/register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim(), email: email.trim(), password, role }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not create account");
+      await completeAuth(data.session_token, data.user, role);
+    } catch (e: any) {
+      setError(e?.message || "Could not create account. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const clearError = () => setError(null);
+
   const signOut = async () => {
     try {
       await api("/auth/logout", { method: "POST" });
@@ -219,7 +277,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, signIn, signOut, refresh, setUser: setUserState, error, purchaseIdentityError, busy, wantRole, setWantRole }}>
+    <AuthContext.Provider value={{ user, signIn, signInWithEmail, registerWithEmail, clearError, signOut, refresh, setUser: setUserState, error, purchaseIdentityError, busy, wantRole, setWantRole }}>
       {children}
     </AuthContext.Provider>
   );

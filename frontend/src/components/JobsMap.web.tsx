@@ -1,11 +1,11 @@
 import React, { useEffect } from "react";
 import { View } from "react-native";
 
-import { mapHtml, Pin } from "@/src/components/mapHtml";
+import { mapHtml, Pin, SurgeZone } from "@/src/components/mapHtml";
 import { radius } from "@/src/fonts";
 import { useTheme } from "@/src/theme";
 
-export function JobsMap({ pins, onSelect, height = 240, fullScreen = false }: { pins: Pin[]; onSelect: (id: string) => void; height?: number; fullScreen?: boolean }) {
+export function JobsMap({ pins, zones = [], onSelect, height = 240, fullScreen = false }: { pins: Pin[]; zones?: SurgeZone[]; onSelect: (id: string) => void; height?: number; fullScreen?: boolean }) {
   const { colors } = useTheme();
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
@@ -26,7 +26,7 @@ export function JobsMap({ pins, onSelect, height = 240, fullScreen = false }: { 
           : { height, borderRadius: radius.lg, overflow: "hidden", borderWidth: 1, borderColor: colors.border }
       }
     >
-      {React.createElement("iframe", { srcDoc: mapHtml(pins), title: "Jobs map", style: { border: 0, width: "100%", height: "100%" } })}
+      {React.createElement("iframe", { srcDoc: mapHtml(pins, zones), title: "Jobs map", style: { border: 0, width: "100%", height: "100%" } })}
     </View>
   );
 }

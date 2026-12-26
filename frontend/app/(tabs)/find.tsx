@@ -20,6 +20,7 @@ import { ChipRow } from "@/src/components/Chips";
 import { Header } from "@/src/components/Header";
 import { JobCard } from "@/src/components/JobCard";
 import { JobsMap } from "@/src/components/JobsMap";
+import { SurgeZone } from "@/src/components/mapHtml";
 import { Coords, milesBetween, NearbyToggle } from "@/src/components/Nearby";
 import { Button, Centered, EmptyState, useToast } from "@/src/components/ui";
 import { VettingForm } from "@/src/components/VettingForm";
@@ -47,6 +48,7 @@ export default function FindScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [cutoff, setCutoff] = useState("");
   const [surge, setSurge] = useState<{ multiplier: number; until: string } | null>(null);
+  const [surgeZones, setSurgeZones] = useState<SurgeZone[]>([]);
   const [accepting, setAccepting] = useState<string | null>(null);
   const [coords, setCoords] = useState<Coords | null>(null);
 
@@ -105,6 +107,7 @@ export default function FindScreen() {
     try {
       setJobs(await api<Job[]>(`/jobs/open${f ? `?service=${f}` : ""}`));
       api<{ surge: typeof surge }>("/pricing").then((p) => setSurge(p.surge)).catch(() => {});
+      api<SurgeZone[]>("/surge-zones").then(setSurgeZones).catch(() => {});
       setCutoff(new Date(Date.now() - EARLY_MS).toISOString());
       setError(null);
     } catch (e: any) {
@@ -165,7 +168,7 @@ export default function FindScreen() {
     <View style={{ flex: 1, backgroundColor: colors.surface }} testID="find-screen">
       {/* Full-screen background map */}
       <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
-        <JobsMap pins={mapPins} onSelect={(id) => id && openJob(id)} fullScreen />
+        <JobsMap pins={mapPins} zones={surgeZones} onSelect={(id) => id && openJob(id)} fullScreen />
       </View>
 
       {/* Floating top overlay: title + service filters */}

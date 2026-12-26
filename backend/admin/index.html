@@ -7,6 +7,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
     :root {
       --surface: #F7F7F5;
@@ -409,6 +411,19 @@
       animation: fadeUp 0.2s ease;
     }
     .toast.err { background: var(--error); }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(17,24,18,0.55); z-index: 200;
+      display: none; align-items: center; justify-content: center; padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      background: var(--surface-card); border-radius: 16px; width: 100%; max-width: 820px;
+      max-height: 90vh; overflow-y: auto; padding: 24px; box-shadow: 0 24px 60px rgba(0,0,0,0.28);
+    }
+    .profile-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 14px 0; }
+    .profile-box { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-size: 13px; }
+    .profile-box h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.04em; }
+    #forecastMap { width: 100%; height: 420px; border-radius: 12px; border: 1px solid var(--border); }
     @keyframes fadeUp {
       from { opacity: 0; transform: translateY(8px); }
       to { opacity: 1; transform: translateY(0); }
@@ -487,6 +502,9 @@
         </button>
         <button class="nav-item" data-tab="pricing" type="button">
           <span>Pricing &amp; Surge</span>
+        </button>
+        <button class="nav-item" data-tab="forecast" type="button">
+          <span>Forecast Surge Map</span>
         </button>
       </nav>
 
@@ -788,7 +806,87 @@
           </div>
         </div>
       </section>
+      <!-- FORECAST & SURGE MAP -->
+      <section id="tab-forecast" class="section-view">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Live Forecast &amp; Surge Zones Map</h2>
+              <div class="sub">Click anywhere on the map to place a surge circle. Red/amber circles = active surge zones shown to contractors; blue markers = 48h snowfall forecast.</div>
+            </div>
+            <div class="toolbar">
+              <button id="reloadForecastBtn" class="btn btn-primary" type="button">Refresh Forecast</button>
+            </div>
+          </div>
+          <div style="padding:16px 20px;">
+            <div id="forecastMap"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Create Surge Circle Zone</h2>
+              <div class="sub">Click the map above to auto-fill coordinates, or enter them manually.</div>
+            </div>
+          </div>
+          <div style="padding:16px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;align-items:end;">
+            <div>
+              <label class="field-label" for="szName">Zone Name</label>
+              <input id="szName" type="text" placeholder="e.g. Downtown Snow Belt" />
+            </div>
+            <div>
+              <label class="field-label" for="szLat">Latitude</label>
+              <input id="szLat" type="number" step="0.0001" placeholder="43.6532" />
+            </div>
+            <div>
+              <label class="field-label" for="szLng">Longitude</label>
+              <input id="szLng" type="number" step="0.0001" placeholder="-79.3832" />
+            </div>
+            <div>
+              <label class="field-label" for="szRadius">Radius (km)</label>
+              <input id="szRadius" type="number" step="0.5" min="0.5" max="150" value="8" />
+            </div>
+            <div>
+              <label class="field-label" for="szMult">Multiplier (×)</label>
+              <input id="szMult" type="number" step="0.05" min="1.05" max="3" value="1.5" />
+            </div>
+            <div>
+              <label class="field-label" for="szHours">Hours</label>
+              <input id="szHours" type="number" step="1" min="1" max="72" value="24" />
+            </div>
+            <div>
+              <button id="addSurgeZoneBtn" class="btn btn-primary btn-block" type="button">Add Surge Circle</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Active Surge Zones &amp; 48h Snowfall Forecast</h2>
+              <div class="sub">One-click activate surge circles in areas with incoming snow.</div>
+            </div>
+          </div>
+          <div id="surgeZonesTableWrap" class="table-wrap"></div>
+          <div id="forecastTableWrap" class="table-wrap" style="border-top:1px solid var(--border);"></div>
+        </div>
+      </section>
     </main>
+  </div>
+
+  <!-- Full Profile Inspector Modal -->
+  <div id="profileModal" class="modal-backdrop">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:12px;">
+        <div>
+          <h2 id="pmTitle" style="margin:0;font-size:20px;">User Profile</h2>
+          <div id="pmSub" class="cell-sub"></div>
+        </div>
+        <button id="pmCloseBtn" class="btn btn-outline btn-sm" type="button">Close</button>
+      </div>
+      <div id="pmBody" style="margin-top:14px;">Loading…</div>
+    </div>
   </div>
 
   <div id="toastStack" class="toast-stack"></div>
@@ -899,6 +997,7 @@
       contractors: ["Contractors", "Approve or reject contractor applications and review payout readiness."],
       jobs: ["Jobs & Disputes", "Assign open jobs to approved contractors and resolve customer disputes."],
       pricing: ["Pricing & Surge", "Configure per-square-foot rates, minimums, condition modifiers, and storm surge pricing."],
+      forecast: ["Forecast Surge Map", "View 48-hour snowfall forecasts and manage geographic surge circles shown to contractors."],
     };
 
     document.querySelectorAll(".nav-item").forEach((btn) => {
@@ -908,6 +1007,7 @@
         document.querySelectorAll(".section-view").forEach((s) => s.classList.toggle("active", s.id === "tab-" + state.tab));
         $("pageTitle").textContent = TAB_META[state.tab][0];
         $("pageSub").textContent = TAB_META[state.tab][1];
+        if (state.tab === "forecast") loadForecastMap();
       });
     });
 
@@ -1113,6 +1213,7 @@
             </td>
             <td>
               <div class="actions-row">
+                <button class="btn btn-primary btn-sm" onclick="viewProfile('${esc(u.user_id)}')">View Profile</button>
                 <button class="btn ${u.posting_paused ? "btn-success" : "btn-danger"} btn-sm" onclick="pauseUser('${esc(u.user_id)}', ${!u.posting_paused})">
                   ${u.posting_paused ? "Unpause" : "Pause"}
                 </button>
@@ -1144,6 +1245,7 @@
             <td>${c.payouts_enabled ? '<span class="badge badge-green">Payouts Enabled</span>' : (c.payout_account_connected ? '<span class="badge badge-yellow">Onboarding</span>' : '<span class="badge badge-gray">Not Connected</span>')}</td>
             <td>
               <div class="actions-row">
+                <button class="btn btn-primary btn-sm" onclick="viewProfile('${esc(c.user_id)}')">Full Profile</button>
                 ${c.vetting_status !== "approved" ? `<button class="btn btn-success btn-sm" onclick="decideContractor('${esc(c.user_id)}', true)">Approve</button>` : ""}
                 ${c.vetting_status !== "rejected" ? `<button class="btn btn-danger btn-sm" onclick="decideContractor('${esc(c.user_id)}', false)">Reject</button>` : ""}
               </div>
@@ -1404,6 +1506,182 @@
         await loadDashboard();
       } catch (err) { toast(err.message, true); }
     });
+
+    // Full Profile Inspector
+    $("pmCloseBtn").addEventListener("click", () => $("profileModal").classList.remove("open"));
+    $("profileModal").addEventListener("click", (e) => { if (e.target === $("profileModal")) $("profileModal").classList.remove("open"); });
+
+    window.viewProfile = async (userId) => {
+      $("profileModal").classList.add("open");
+      $("pmTitle").textContent = "Loading profile…";
+      $("pmSub").textContent = userId;
+      $("pmBody").innerHTML = `<div class="empty">Loading full profile…</div>`;
+      try {
+        const d = await apiFetch(`/api/owner/users/${encodeURIComponent(userId)}/profile`);
+        const u = d.user;
+        const s = d.summary;
+        const v = u.vetting || {};
+        const leg = v.legal_attestations || {};
+        const fileLink = (p) => p ? `/api/files/${encodeURI(p)}?auth=${encodeURIComponent(state.token)}` : "";
+        $("pmTitle").textContent = u.name || "Unnamed User";
+        $("pmSub").textContent = `${u.email || "—"} · Role: ${u.role || "unset"} · Joined ${fmtDate(u.created_at)}`;
+        $("pmBody").innerHTML = `
+          <div class="profile-grid">
+            <div class="profile-box">
+              <h4>Identity &amp; UUIDs</h4>
+              <div><strong>User ID:</strong> <span class="mono">${esc(u.user_id)}</span></div>
+              <div><strong>Client UUID:</strong> <span class="mono">${esc(u.client_uuid || "—")}</span></div>
+              <div><strong>Contractor UUID:</strong> <span class="mono">${esc(u.contractor_uuid || "—")}</span></div>
+              <div><strong>Auth:</strong> ${esc(u.auth_provider || "google")} · Last login: ${fmtDate(u.last_login_at)}</div>
+            </div>
+            <div class="profile-box">
+              <h4>Financial &amp; Activity</h4>
+              <div><strong>Client Jobs:</strong> ${s.client_jobs_count} (Spent ${money(s.total_spent)})</div>
+              <div><strong>Contractor Jobs:</strong> ${s.contractor_jobs_count} (Earned ${money(s.total_earned)})</div>
+              <div><strong>Tips Received:</strong> ${money(s.total_tips)}</div>
+              <div><strong>Mileage Logged:</strong> ${Number(s.total_km).toFixed(1)} km (${Number(s.total_mi).toFixed(1)} mi)</div>
+            </div>
+            <div class="profile-box">
+              <h4>Payments &amp; Compliance</h4>
+              <div><strong>Card:</strong> ${u.card?.last4 ? esc((u.card.brand || "Card") + " •••• " + u.card.last4) : (u.has_card ? "Saved" : "None")}</div>
+              <div><strong>Stripe Connect:</strong> ${u.payouts_enabled ? "Payouts Enabled" : (u.stripe_account_id ? "Onboarding" : "Not Connected")}</div>
+              <div><strong>Terms Accepted:</strong> ${fmtDate(u.terms_accepted_at)} (${esc(u.terms_version || "—")})</div>
+              <div><strong>Contractor Legal:</strong> ${leg.accepted_at ? "All 4 confirmed " + fmtDate(leg.accepted_at) : "Not submitted"}</div>
+            </div>
+            <div class="profile-box">
+              <h4>Equipment &amp; Vetting</h4>
+              <div><strong>Vetting:</strong> ${statusBadge(u.vetting_status || "none")} ${u.is_insured ? '<span class="badge badge-green">Insured</span>' : ""} ${u.owns_truck ? '<span class="badge badge-blue">Owns Truck</span>' : ""}</div>
+              <div><strong>Phone:</strong> ${esc(v.phone || "—")}</div>
+              <div><strong>Equipment:</strong> ${(u.equipment || []).length ? u.equipment.map(esc).join(", ") : "None listed"}</div>
+              <div><strong>Insurance Exp:</strong> ${esc(v.insurance_expiry || "—")}</div>
+            </div>
+          </div>
+          ${v.experience ? `<div class="profile-box" style="margin-bottom:12px;"><h4>Contractor Experience Notes</h4><div>${esc(v.experience)}</div></div>` : ""}
+          ${(v.id_photo || v.coi_photo) ? `
+            <div class="profile-grid">
+              ${v.id_photo ? `<div class="profile-box"><h4>Government Photo ID</h4><img src="${fileLink(v.id_photo)}" style="width:100%;max-height:220px;object-fit:contain;border-radius:8px;margin-top:6px;" /></div>` : ""}
+              ${v.coi_photo ? `<div class="profile-box"><h4>Certificate of Insurance (COI)</h4><img src="${fileLink(v.coi_photo)}" style="width:100%;max-height:220px;object-fit:contain;border-radius:8px;margin-top:6px;" /></div>` : ""}
+            </div>` : ""}
+          <h3 style="margin:14px 0 8px;font-size:14px;">Recent Jobs (${d.client_jobs.length + d.contractor_jobs.length})</h3>
+          ${(d.client_jobs.length + d.contractor_jobs.length) === 0 ? `<div class="empty">No jobs yet.</div>` : `
+            <table><thead><tr><th>Role</th><th>Service &amp; Address</th><th>Status</th><th>Price / Payout</th><th>Date</th></tr></thead><tbody>
+              ${d.client_jobs.slice(0, 15).map((j) => `<tr><td>Client</td><td>${esc(j.service_label)} — ${esc(j.address)}</td><td>${statusBadge(j.status)}</td><td>${money(j.price)}</td><td>${fmtDate(j.created_at)}</td></tr>`).join("")}
+              ${d.contractor_jobs.slice(0, 15).map((j) => `<tr><td>Contractor</td><td>${esc(j.service_label)} — ${esc(j.address)}</td><td>${statusBadge(j.status)}</td><td>${money(j.contractor_share)}</td><td>${fmtDate(j.created_at)}</td></tr>`).join("")}
+            </tbody></table>`}
+        `;
+      } catch (err) {
+        $("pmBody").innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+      }
+    };
+
+    // Forecast & Surge Map
+    let fMap = null;
+    let fLayer = null;
+
+    async function loadForecastMap() {
+      try {
+        const d = await apiFetch("/api/owner/surge-forecast");
+        if (!fMap) {
+          fMap = L.map("forecastMap").setView([45.5, -82.0], 5);
+          L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { attribution: "&copy; OpenStreetMap" }).addTo(fMap);
+          fLayer = L.layerGroup().addTo(fMap);
+          fMap.on("click", (e) => {
+            $("szLat").value = e.latlng.lat.toFixed(5);
+            $("szLng").value = e.latlng.lng.toFixed(5);
+            if (!$("szName").value.trim()) $("szName").value = "Custom Surge Zone";
+            toast("Coordinates filled from map — click Add Surge Circle");
+          });
+        }
+        setTimeout(() => fMap.invalidateSize(), 150);
+        fLayer.clearLayers();
+        const bounds = [];
+
+        (d.zones || []).forEach((z) => {
+          bounds.push([z.lat, z.lng]);
+          L.circle([z.lat, z.lng], {
+            radius: (Number(z.radius_km) || 8) * 1000,
+            color: "#D9480F",
+            fillColor: "#FF6B35",
+            fillOpacity: 0.25,
+            weight: 2,
+          }).addTo(fLayer).bindPopup(`<strong>${esc(z.name)}</strong><br>Surge ×${Number(z.multiplier).toFixed(2)} · ${z.radius_km} km<br>${esc(z.reason || "")}`);
+        });
+
+        (d.forecasts || []).forEach((f) => {
+          bounds.push([f.lat, f.lng]);
+          const col = f.surge_risk === "high" ? "#C92A2A" : f.surge_risk === "moderate" ? "#E67700" : "#1C7ED6";
+          L.circleMarker([f.lat, f.lng], { radius: 9, color: col, fillColor: col, fillOpacity: 0.7 }).addTo(fLayer)
+            .bindPopup(`<strong>${esc(f.name)}</strong><br>48h Snowfall: ${f.snow_cm_48h} cm (${f.snow_in_48h} in)<br>Recommended Surge: ×${f.recommended_multiplier}`);
+        });
+
+        (d.open_jobs || []).forEach((j) => {
+          if (j.lat == null || j.lng == null) return;
+          bounds.push([j.lat, j.lng]);
+          L.circleMarker([j.lat, j.lng], { radius: 6, color: "#2F5233", fillColor: "#2F5233", fillOpacity: 0.9 }).addTo(fLayer)
+            .bindPopup(`<strong>${esc(j.service_label)}</strong><br>${esc(j.address)}<br>${money(j.price)}`);
+        });
+
+        if (bounds.length) fMap.fitBounds(bounds, { padding: [30, 30], maxZoom: 11 });
+
+        $("surgeZonesTableWrap").innerHTML = !(d.zones || []).length
+          ? `<div class="empty">No active geographic surge circles. Click the map above to add one.</div>`
+          : `<table><thead><tr><th>Active Surge Zone</th><th>Radius</th><th>Multiplier</th><th>Expires</th><th>Action</th></tr></thead><tbody>` +
+            d.zones.map((z) => `<tr>
+              <td><div class="cell-main">${esc(z.name)}</div><div class="cell-sub">${z.lat}, ${z.lng} · ${esc(z.reason || "")}</div></td>
+              <td>${z.radius_km} km</td>
+              <td><span class="badge badge-yellow">×${Number(z.multiplier).toFixed(2)}</span></td>
+              <td>${fmtDate(z.expires_at)}</td>
+              <td>${z.auto ? '<span class="badge badge-gray">Global Storm</span>' : `<button class="btn btn-danger btn-sm" onclick="removeSurgeZone('${esc(z.id)}')">Remove</button>`}</td>
+            </tr>`).join("") + `</tbody></table>`;
+
+        $("forecastTableWrap").innerHTML = `<table><thead><tr><th>Area (48h Snow Forecast)</th><th>Snowfall</th><th>Min Temp</th><th>Risk</th><th>Quick Surge</th></tr></thead><tbody>` +
+          (d.forecasts || []).map((f) => `<tr>
+            <td class="cell-main">${esc(f.name)}</td>
+            <td>${f.snow_cm_48h} cm (${f.snow_in_48h} in)</td>
+            <td>${f.min_temp_c != null ? f.min_temp_c + "°C" : "—"}</td>
+            <td>${f.surge_risk === "high" ? '<span class="badge badge-red">High</span>' : f.surge_risk === "moderate" ? '<span class="badge badge-yellow">Moderate</span>' : '<span class="badge badge-green">Low</span>'}</td>
+            <td><button class="btn btn-outline btn-sm" onclick="quickActivateZone('${esc(f.name)}', ${f.lat}, ${f.lng}, ${Math.max(1.25, f.recommended_multiplier)})">Activate ×${Math.max(1.25, f.recommended_multiplier)}</button></td>
+          </tr>`).join("") + `</tbody></table>`;
+      } catch (err) { toast(err.message, true); }
+    }
+
+    $("reloadForecastBtn").addEventListener("click", loadForecastMap);
+    $("addSurgeZoneBtn").addEventListener("click", async () => {
+      try {
+        const name = $("szName").value.trim() || "Surge Zone";
+        const lat = parseFloat($("szLat").value);
+        const lng = parseFloat($("szLng").value);
+        const radius_km = parseFloat($("szRadius").value) || 8;
+        const multiplier = parseFloat($("szMult").value) || 1.5;
+        const hours = parseInt($("szHours").value, 10) || 24;
+        if (Number.isNaN(lat) || Number.isNaN(lng)) return toast("Click the map or enter latitude & longitude", true);
+        await apiFetch("/api/owner/surge-zones", {
+          method: "POST",
+          body: JSON.stringify({ name, lat, lng, radius_km, multiplier, hours, reason: "Admin surge zone" }),
+        });
+        toast(`Surge zone "${name}" added`);
+        await loadForecastMap();
+      } catch (err) { toast(err.message, true); }
+    });
+
+    window.quickActivateZone = async (name, lat, lng, multiplier) => {
+      try {
+        await apiFetch("/api/owner/surge-zones", {
+          method: "POST",
+          body: JSON.stringify({ name: `${name} Snow Surge`, lat, lng, radius_km: 15, multiplier, hours: 24, reason: "Forecasted snow surge" }),
+        });
+        toast(`Activated ×${multiplier} surge circle for ${name}`);
+        await loadForecastMap();
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.removeSurgeZone = async (zoneId) => {
+      try {
+        await apiFetch(`/api/owner/surge-zones/${encodeURIComponent(zoneId)}`, { method: "DELETE" });
+        toast("Surge zone removed");
+        await loadForecastMap();
+      } catch (err) { toast(err.message, true); }
+    };
 
     // Boot
     if (state.token) {

@@ -2869,6 +2869,185 @@ async def owner_update_cashout(cashout_id: str, body: CashoutStatusIn, user=Depe
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- Admin Full Profile Inspector
+@api.get("/owner/users/{user_id}/profile")
+async def owner_user_profile(user_id: str, user=Depends(current_user)):
+    require_owner(user)
+    target = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "User not found")
+    await ensure_user_uuids(target)
+    safe = {k: v for k, v in target.items() if k != "password_hash"}
+
+    client_jobs = await db.jobs.find({"customer_id": user_id, **LIVE}, {"_id": 0, "receipt_token": 0, "chat_read": 0}).sort("created_at", -1).to_list(200)
+    pro_jobs = await db.jobs.find({"contractor_id": user_id, **LIVE}, {"_id": 0, "receipt_token": 0, "chat_read": 0}).sort("created_at", -1).to_list(200)
+    txs = await db.payment_transactions.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    cashouts = await db.cashouts.find({"contractor_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    client_reviews = await db.client_ratings.find({"customer_id": user_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
+
+    total_spent = round2(sum(float(j.get("price") or 0) + float(j.get("tip_amount") or 0) for j in client_jobs if j.get("status") != "cancelled"))
+    total_earned = round2(sum(float(j.get("contractor_share") or 0) for j in pro_jobs if j.get("status") in ("completed", "paid")))
+    total_tips = round2(sum(float(j.get("tip_amount") or 0) for j in pro_jobs))
+    total_km = round2(sum((j.get("mileage") or {}).get("distance_km", 0) for j in pro_jobs))
+    total_mi = round2(sum((j.get("mileage") or {}).get("distance_mi", 0) for j in pro_jobs))
+
+    return {
+        "user": {
+            **safe,
+            "has_card": bool(target.get("payment_method_id")),
+            "is_insured": bool((target.get("vetting") or {}).get("coi_photo")),
+            "owns_truck": "truck" in (target.get("equipment") or []),
+            "equipment": list(target.get("equipment") or []),
+        },
+        "summary": {
+            "client_jobs_count": len(client_jobs),
+            "contractor_jobs_count": len(pro_jobs),
+            "total_spent": total_spent,
+            "total_earned": total_earned,
+            "total_tips": total_tips,
+            "total_km": total_km,
+            "total_mi": total_mi,
+        },
+        "client_jobs": client_jobs,
+        "contractor_jobs": pro_jobs,
+        "transactions": txs,
+        "cashouts": cashouts,
+        "client_reviews": client_reviews,
+    }
+
+
+# ---------------------------------------------------------------- Surge Zones & Weather Forecast Map
+class SurgeZoneIn(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    radius_km: float = Field(default=8.0, ge=0.5, le=150)
+    multiplier: float = Field(default=1.5, gt=1.0, le=3.0)
+    hours: int = Field(default=24, ge=1, le=72)
+    reason: str = Field(default="High demand / storm surge", max_length=120)
+
+
+@api.get("/surge-zones")
+async def list_surge_zones():
+    """Active geographic surge circles shown on contractor & admin maps."""
+    now_iso = now().isoformat()
+    raw = await db.surge_zones.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    active = [z for z in raw if (z.get("expires_at") or "") > now_iso]
+
+    global_surge = surge_now(await db.settings.find_one({"key": "surge"}, {"_id": 0}))
+    if global_surge and global_surge.get("multiplier", 1) > 1:
+        open_snow = await db.jobs.find({"status": "open", "service": "snow", **LIVE}, {"_id": 0, "id": 1, "lat": 1, "lng": 1, "address": 1}).to_list(40)
+        seen: list[tuple[float, float]] = []
+        for j in open_snow:
+            if j.get("lat") is None or j.get("lng") is None:
+                continue
+            lat, lng = float(j["lat"]), float(j["lng"])
+            if any(_haversine_km(lat, lng, sl, sg) < 5 for sl, sg in seen):
+                continue
+            seen.append((lat, lng))
+            active.append({
+                "id": f"global_{j['id']}",
+                "name": "Storm Surge Area",
+                "lat": lat,
+                "lng": lng,
+                "radius_km": 6.0,
+                "multiplier": global_surge["multiplier"],
+                "reason": global_surge.get("note") or "Active storm surge",
+                "expires_at": global_surge.get("until"),
+                "auto": True,
+            })
+    return active
+
+
+@api.post("/owner/surge-zones")
+async def create_surge_zone(body: SurgeZoneIn, user=Depends(current_user)):
+    require_owner(user)
+    doc = {
+        "id": f"sz_{uuid.uuid4().hex[:10]}",
+        "name": body.name.strip(),
+        "lat": round(body.lat, 6),
+        "lng": round(body.lng, 6),
+        "radius_km": round(body.radius_km, 2),
+        "multiplier": round(body.multiplier, 2),
+        "reason": body.reason.strip(),
+        "expires_at": (now() + timedelta(hours=body.hours)).isoformat(),
+        "created_at": now().isoformat(),
+        "created_by": user["id"],
+    }
+    await db.surge_zones.insert_one(doc.copy())
+    return doc
+
+
+@api.delete("/owner/surge-zones/{zone_id}")
+async def delete_surge_zone(zone_id: str, user=Depends(current_user)):
+    require_owner(user)
+    await db.surge_zones.delete_one({"id": zone_id})
+    return {"ok": True}
+
+
+FORECAST_HUBS = [
+    {"name": "Toronto, ON", "lat": 43.6532, "lng": -79.3832},
+    {"name": "Ottawa, ON", "lat": 45.4215, "lng": -75.6972},
+    {"name": "Montreal, QC", "lat": 45.5017, "lng": -73.5673},
+    {"name": "Calgary, AB", "lat": 51.0447, "lng": -114.0719},
+    {"name": "Winnipeg, MB", "lat": 49.8951, "lng": -97.1384},
+    {"name": "Edmonton, AB", "lat": 53.5461, "lng": -113.4938},
+    {"name": "Vancouver, BC", "lat": 49.2827, "lng": -123.1207},
+    {"name": "Chicago, IL", "lat": 41.8781, "lng": -87.6298},
+]
+
+
+@api.get("/owner/surge-forecast")
+async def owner_surge_forecast(user=Depends(current_user)):
+    """48-hour snowfall & demand surge forecast for the Admin Forecast Surge Map."""
+    require_owner(user)
+    points = list(FORECAST_HUBS)
+    recent_jobs = await db.jobs.find(LIVE, {"_id": 0, "lat": 1, "lng": 1, "address": 1}).sort("created_at", -1).to_list(30)
+    for j in recent_jobs:
+        if j.get("lat") is None or j.get("lng") is None:
+            continue
+        lat, lng = float(j["lat"]), float(j["lng"])
+        if not any(_haversine_km(lat, lng, p["lat"], p["lng"]) < 35 for p in points):
+            points.append({"name": (j.get("address") or "Active Job Area")[:40], "lat": lat, "lng": lng})
+        if len(points) >= 12:
+            break
+
+    forecasts = []
+    async with httpx.AsyncClient(timeout=8) as c:
+        for p in points:
+            snow_cm = 0.0
+            min_temp = None
+            try:
+                r = await c.get(
+                    "https://api.open-meteo.com/v1/forecast",
+                    params={"latitude": p["lat"], "longitude": p["lng"], "daily": "snowfall_sum,temperature_2m_min", "timezone": "auto", "forecast_days": 2},
+                )
+                if r.status_code == 200:
+                    daily = r.json().get("daily") or {}
+                    snow_vals = daily.get("snowfall_sum") or [0]
+                    temps = daily.get("temperature_2m_min") or []
+                    snow_cm = round2(sum(float(x or 0) for x in snow_vals))
+                    min_temp = min((float(x) for x in temps if x is not None), default=None)
+            except Exception:
+                pass
+            snow_in = round2(snow_cm / 2.54)
+            rec_mult = 2.0 if snow_in >= 8 else 1.5 if snow_in >= 4 else 1.25 if snow_in >= 2 else 1.0
+            forecasts.append({
+                "name": p["name"],
+                "lat": p["lat"],
+                "lng": p["lng"],
+                "snow_cm_48h": snow_cm,
+                "snow_in_48h": snow_in,
+                "min_temp_c": min_temp,
+                "recommended_multiplier": rec_mult,
+                "surge_risk": "high" if rec_mult >= 1.5 else "moderate" if rec_mult > 1.0 else "low",
+            })
+
+    zones = await list_surge_zones()
+    open_jobs = await db.jobs.find({"status": "open", **LIVE}, {"_id": 0, "id": 1, "service_label": 1, "address": 1, "lat": 1, "lng": 1, "price": 1}).to_list(100)
+    return {"forecasts": forecasts, "zones": zones, "open_jobs": open_jobs}
+
+
 # ---------------------------------------------------------------- sample data (clearly labelled, removable by the owner)
 SAMPLE_PEOPLE = [
     {"user_id": "sample_client_1", "name": "Sample Client · Dana", "email": "dana@sample.yardhero.app", "role": "customer"},

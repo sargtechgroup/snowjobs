@@ -211,7 +211,7 @@ async def current_user(request: Request, authorization: str = Header(None)) -> d
 
 
 def public_user(u: dict) -> dict:
-    return {k: u.get(k) for k in ("user_id", "email", "name", "picture", "role", "payouts_enabled", "vetting_status", "card")} | {
+    return {k: u.get(k) for k in ("user_id", "client_uuid", "contractor_uuid", "email", "name", "picture", "role", "payouts_enabled", "vetting_status", "card")} | {
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "is_owner": bool(u.get("is_owner")),
         "is_insured": bool((u.get("vetting") or {}).get("coi_photo")),
@@ -221,6 +221,20 @@ def public_user(u: dict) -> dict:
         "client_rating": u.get("client_rating", 5.0), "posting_paused": bool(u.get("posting_paused")),
         "contractor_ack": bool(u.get("independent_contractor_ack_at")),
         "has_card": bool(u.get("payment_method_id")) or (bool(u.get("is_demo")) and test_mode())}
+
+
+async def ensure_user_uuids(user: dict, want_role: Optional[str] = None) -> dict:
+    """Guarantee every client has a unique client_uuid and every contractor has a distinct contractor_uuid."""
+    patch: dict = {}
+    if not user.get("client_uuid"):
+        patch["client_uuid"] = str(uuid.uuid4())
+    is_pro = want_role == "contractor" or user.get("role") == "contractor" or bool(user.get("vetting_status")) or bool(user.get("independent_contractor_ack_at"))
+    if is_pro and not user.get("contractor_uuid"):
+        patch["contractor_uuid"] = str(uuid.uuid4())
+    if patch and user.get("user_id"):
+        await db.users.update_one({"user_id": user["user_id"]}, {"$set": patch})
+        user.update(patch)
+    return user
 
 
 class SessionIn(BaseModel):
@@ -368,13 +382,23 @@ async def auth_session(body: SessionIn, request: Request, response: Response):
     existing = await db.users.find_one({"email": data["email"]}, {"_id": 0})
     if existing:
         user_id = existing["user_id"]
+        await ensure_user_uuids(existing)
         await db.users.update_one({"user_id": user_id}, {"$set": {"name": data.get("name"), "picture": data.get("picture")}})
     else:
-        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        user_id = str(uuid.uuid4())
         # The first real person to sign in becomes the owner (approves contractors, edits rates).
         is_owner = not await db.users.find_one({"is_owner": True, "is_demo": {"$ne": True}})
-        await db.users.insert_one({"user_id": user_id, "email": data["email"], "name": data.get("name"),
-                                   "picture": data.get("picture"), "role": None, "is_owner": is_owner, "created_at": now()})
+        await db.users.insert_one({
+            "user_id": user_id,
+            "client_uuid": str(uuid.uuid4()),
+            "contractor_uuid": None,
+            "email": data["email"],
+            "name": data.get("name"),
+            "picture": data.get("picture"),
+            "role": None,
+            "is_owner": is_owner,
+            "created_at": now(),
+        })
     token = data["session_token"]
     await db.user_sessions.update_one({"session_token": token}, {"$set": {
         "session_token": token, "user_id": user_id, "expires_at": now() + timedelta(days=7), "created_at": now()}},
@@ -510,11 +534,13 @@ async def auth_register(body: EmailRegisterIn, request: Request, response: Respo
         raise HTTPException(409, "An account with this email already exists. Please sign in with Google.")
 
     pw_hash = await run_in_threadpool(_hash_password_sync, body.password)
-    user_id = f"user_{uuid.uuid4().hex[:12]}"
+    user_id = str(uuid.uuid4())
     is_owner = not await db.users.find_one({"is_owner": True, "is_demo": {"$ne": True}})
     initial_role = "customer" if body.role == "customer" else None
     await db.users.insert_one({
         "user_id": user_id,
+        "client_uuid": str(uuid.uuid4()),
+        "contractor_uuid": str(uuid.uuid4()) if body.role == "contractor" else None,
         "email": email,
         "name": name,
         "picture": None,
@@ -667,6 +693,7 @@ async def auth_reset_password(body: ResetPasswordIn, request: Request, response:
 
 @api.get("/auth/me")
 async def me(user=Depends(current_user)):
+    await ensure_user_uuids(user)
     return public_user(user)
 
 
@@ -693,6 +720,10 @@ async def set_role(body: RoleIn, user=Depends(current_user)):
             changes["independent_contractor_ack_at"] = now().isoformat()
         elif not user.get("independent_contractor_ack_at"):
             raise HTTPException(400, "Please confirm you work as an independent contractor")
+        if not user.get("contractor_uuid"):
+            changes["contractor_uuid"] = str(uuid.uuid4())
+    if not user.get("client_uuid"):
+        changes["client_uuid"] = str(uuid.uuid4())
     await db.users.update_one({"user_id": user["id"]}, {"$set": changes})
     user.update(changes)
     return public_user(user)
@@ -1788,7 +1819,9 @@ def _build_receipt_data(job: dict, client_user: Optional[dict], contractor_user:
         "sqft": job.get("sqft"),
         "address": job.get("address") or "",
         "customer_name": job.get("customer_name") or (client_user or {}).get("name") or "Client",
+        "client_uuid": (client_user or {}).get("client_uuid") or job.get("customer_id"),
         "contractor_name": job.get("contractor_name") or (contractor_user or {}).get("name") or "Independent Contractor",
+        "contractor_uuid": (contractor_user or {}).get("contractor_uuid") or job.get("contractor_id"),
         "contractor_insured": contractor_insured,
         "lines": est_lines,
         "subtotal": subtotal,
@@ -2455,6 +2488,8 @@ async def owner_dashboard(user=Depends(current_user)):
 
     users_out = [{
         "user_id": u.get("user_id"),
+        "client_uuid": u.get("client_uuid"),
+        "contractor_uuid": u.get("contractor_uuid"),
         "name": u.get("name"),
         "email": u.get("email"),
         "role": u.get("role") or "customer",
@@ -2615,6 +2650,12 @@ async def boot() -> None:
         await seed_samples()
     except Exception as exc:
         logger.error("seed_samples: %s", exc)
+    try:
+        all_u = await db.users.find({}, {"_id": 0}).to_list(1000)
+        for u in all_u:
+            await ensure_user_uuids(u)
+    except Exception as exc:
+        logger.error("backfill_uuids: %s", exc)
 
 
 ADMIN_HTML = ROOT_DIR / "admin" / "index.html"

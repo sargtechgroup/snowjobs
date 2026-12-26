@@ -68,6 +68,8 @@ export const EQUIPMENT_OPTIONS: { key: string; label: string; icon: string; note
 export type Role = "customer" | "contractor";
 export type User = {
   user_id: string;
+  client_uuid?: string | null;
+  contractor_uuid?: string | null;
   email: string;
   name: string;
   picture?: string;

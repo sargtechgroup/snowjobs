@@ -1076,7 +1076,7 @@
         if (roleFilter === "owner" && !u.is_owner) return false;
         if (roleFilter === "paused" && !u.posting_paused) return false;
         if (!q) return true;
-        return [u.name, u.email, u.user_id].some((v) => String(v || "").toLowerCase().includes(q));
+        return [u.name, u.email, u.user_id, u.client_uuid, u.contractor_uuid].some((v) => String(v || "").toLowerCase().includes(q));
       });
 
       $("usersWrap").innerHTML = users.length === 0
@@ -1085,7 +1085,9 @@
           users.map((u) => `<tr>
             <td>
               <div class="cell-main">${esc(u.name || "Unnamed")} ${u.is_demo ? '<span class="badge badge-gray">demo</span>' : ""}</div>
-              <div class="cell-sub">${esc(u.email || "—")} · <span class="mono">${esc(u.user_id)}</span></div>
+              <div class="cell-sub">${esc(u.email || "—")}</div>
+              ${u.client_uuid ? `<div class="cell-sub">Client UUID: <span class="mono">${esc(u.client_uuid)}</span></div>` : ""}
+              ${u.contractor_uuid ? `<div class="cell-sub">Contractor UUID: <span class="mono">${esc(u.contractor_uuid)}</span></div>` : ""}
             </td>
             <td>
               <select style="width:130px;padding:6px 8px;font-size:12px;" onchange="updateUser('${esc(u.user_id)}', { role: this.value })">

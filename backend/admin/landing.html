@@ -779,7 +779,7 @@
             </button>
             <div id="bookingMsg" class="msg-box"></div>
             <p style="font-size:11.5px;color:var(--muted);margin-top:10px;text-align:center;">
-              A card authorization hold is placed on submit. 100% released if unaccepted or cancelled within 30 mins of acceptance.
+              Powered by RevenueCat Booking Credits. 100% released if unaccepted or cancelled within 30 mins of acceptance.
             </p>
           </div>
         </div>
@@ -796,7 +796,7 @@
             <p id="clientMetaSub" style="font-size:13px;color:var(--muted);margin-top:4px;"></p>
           </div>
           <div style="display:flex;gap:10px;">
-            <button id="manageCardBtn" class="btn btn-outline btn-sm" onclick="startCardSetup()">Add / Update Payment Card</button>
+            <button id="manageCardBtn" class="btn btn-outline btn-sm" onclick="openCreditsTopup()">+ Add RevenueCat Credits</button>
             <button class="btn btn-primary btn-sm" onclick="loadMyBookings(true)">Refresh Bookings</button>
           </div>
         </div>
@@ -1140,6 +1140,7 @@
     let appState = {
       token: localStorage.getItem(CLIENT_TOKEN_KEY) || "",
       user: null,
+      wallet: { balance: 0, held: 0, provider: "revenuecat" },
       pricing: null,
       selectedConditions: new Set(),
       lastEstimate: null,
@@ -1237,6 +1238,7 @@
           `<div class="estimate-row"><span>${esc(l.label)}</span><strong>${money(l.amount)}</strong></div>`
         ).join("");
         $("estLines").innerHTML = lines || `<div class="estimate-row"><span>Estimated service price</span><strong>${money(est.total)}</strong></div>`;
+        if (appState.user) syncAuthUI();
       } catch (err) {
         $("estTotal").textContent = "$--.--";
       }
@@ -1283,13 +1285,7 @@
       try {
         const me = await api("/api/auth/me");
         appState.user = me;
-        if (cardFlag === "saved") {
-          try {
-            const refreshed = await api("/api/payments/card-refresh", { method: "POST" });
-            if (refreshed.card) appState.user.card = refreshed.card;
-            toast("Payment card saved! You're ready to book.");
-          } catch {}
-        }
+        await loadWallet();
         syncAuthUI();
         refreshEstimate();
         loadMyBookings();
@@ -1298,6 +1294,47 @@
         syncAuthUI();
       }
     }
+
+    async function loadWallet() {
+      if (!appState.user) return;
+      try {
+        appState.wallet = await api("/api/wallet");
+      } catch {
+        appState.wallet = { balance: 0, held: 0, provider: "revenuecat" };
+      }
+    }
+
+    window.openCreditsTopup = async () => {
+      if (!appState.user) { openAuthModal("register"); return; }
+      const raw = prompt("Add RevenueCat Booking Credits (USD amount, e.g. 50, 100, 250):", "100");
+      if (!raw) return;
+      const amt = parseFloat(raw);
+      if (!amt || amt < 10) return toast("Minimum credit pack is $10", true);
+      try {
+        const res = await api("/api/wallet/topup", { method: "POST", body: JSON.stringify({ amount: amt }) });
+        if (res.url) {
+          window.location.href = res.url;
+          return;
+        }
+        await loadWallet();
+        syncAuthUI();
+        toast(`Added ${money(amt)} in RevenueCat Booking Credits!`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+
+    window.syncRevenueCatWallet = async () => {
+      if (!appState.user) return;
+      try {
+        const res = await api("/api/wallet/revenuecat/sync", { method: "POST" });
+        appState.wallet = res;
+        syncAuthUI();
+        toast(res.newly_credited > 0 ? `Synced +${money(res.newly_credited)} from RevenueCat!` : "RevenueCat wallet synced.");
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
 
     function syncAuthUI() {
       const u = appState.user;
@@ -1315,19 +1352,21 @@
       $("navUserName").textContent = u.name || u.email || "Account";
       $("heroSignUpBtn").style.display = "none";
       $("my-bookings").classList.add("open");
-      $("clientMetaSub").textContent = `${u.email || ""} ${u.client_uuid ? "· Client ID: " + u.client_uuid : ""}`;
+      const bal = Number(appState.wallet?.balance || 0);
+      const held = Number(appState.wallet?.held || 0);
+      $("clientMetaSub").textContent = `${u.email || ""} · RevenueCat Credits: ${money(bal)} ${held > 0 ? `(Held: ${money(held)})` : ""}`;
 
-      if (u.card && u.card.last4) {
-        $("cardStatusBanner").className = "card-banner ok";
-        $("cardStatusBanner").innerHTML = `<span>Card on file: ${(u.card.brand || "Card").toUpperCase()} •••• ${esc(u.card.last4)}</span><button type="button" class="btn btn-outline btn-sm" onclick="startCardSetup()">Change</button>`;
-        $("cardStatusBanner").style.display = "flex";
-        $("bookSubmitBtn").textContent = "Confirm & Submit Booking";
-      } else {
-        $("cardStatusBanner").className = "card-banner";
-        $("cardStatusBanner").innerHTML = `<span>Add a payment card to place your booking hold.</span><button type="button" class="btn btn-primary btn-sm" onclick="startCardSetup()">Add Card</button>`;
-        $("cardStatusBanner").style.display = "flex";
-        $("bookSubmitBtn").textContent = "Add Payment Card & Book";
-      }
+      const estTotal = Number(appState.lastEstimate?.total || 0);
+      const enough = bal >= estTotal && bal > 0;
+      $("cardStatusBanner").className = enough ? "card-banner ok" : "card-banner";
+      $("cardStatusBanner").innerHTML = `
+        <span>RevenueCat Credits: <strong>${money(bal)}</strong>${held > 0 ? ` (${money(held)} held)` : ""}</span>
+        <span style="display:flex;gap:6px;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="openCreditsTopup()">+ Add Credits</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="syncRevenueCatWallet()">Sync</button>
+        </span>`;
+      $("cardStatusBanner").style.display = "flex";
+      $("bookSubmitBtn").textContent = enough ? "Confirm & Book with RevenueCat Credits" : "Add RevenueCat Credits & Book";
     }
 
     window.signOutClient = async () => {
@@ -1376,8 +1415,9 @@
           return;
         }
       }
-      if (!appState.user.card || !appState.user.card.last4) {
-        await startCardSetup();
+      const estTotal = Number(appState.lastEstimate?.total || 0);
+      if (Number(appState.wallet?.balance || 0) < estTotal) {
+        await openCreditsTopup();
         return;
       }
       const address = $("bookAddress").value.trim();
@@ -1406,6 +1446,7 @@
         msg.textContent = `Booking #${String(job.id).slice(0, 8)} submitted! A local contractor will accept shortly.`;
         $("bookNotes").value = "";
         toast("Booking submitted successfully!");
+        await loadWallet();
         await loadMyBookings();
         $("my-bookings").scrollIntoView({ behavior: "smooth" });
       } catch (err) {
@@ -1461,6 +1502,8 @@
       try {
         await api(`/api/jobs/${jobId}/cancel`, { method: "POST" });
         toast("Booking cancelled");
+        await loadWallet();
+        syncAuthUI();
         loadMyBookings();
       } catch (err) { toast(err.message, true); }
     };
@@ -1473,6 +1516,8 @@
       try {
         await api(`/api/jobs/${jobId}/tip`, { method: "POST", body: JSON.stringify({ amount: num }) });
         toast(`Thank you! ${money(num)} tip sent to your contractor.`);
+        await loadWallet();
+        syncAuthUI();
         loadMyBookings();
       } catch (err) { toast(err.message, true); }
     };

@@ -862,7 +862,7 @@ async def sync_revenuecat_subscription(user=Depends(current_user)):
 
 @api.post("/webhooks/revenuecat", include_in_schema=False)
 async def revenuecat_webhook(request: Request, authorization: str = Header(None)):
-    """Receive RevenueCat subscription lifecycle events (renewals, cancellations, expirations)."""
+    """Receive RevenueCat subscription & consumable booking-credit purchase events."""
     expected = (os.environ.get("REVENUECAT_WEBHOOK_SECRET") or os.environ.get("REVENUECAT_SECRET_KEY") or "").strip()
     if expected:
         provided = (authorization or "").replace("Bearer ", "").strip()
@@ -874,11 +874,133 @@ async def revenuecat_webhook(request: Request, authorization: str = Header(None)
     ev_type = str(ev.get("type") or "").upper()
     if not uid:
         return {"ok": True}
-    if ev_type in ("INITIAL_PURCHASE", "RENEWAL", "UNCANCELLATION", "NON_RENEWING_PURCHASE"):
+    if ev_type in ("INITIAL_PURCHASE", "RENEWAL", "UNCANCELLATION"):
         await db.users.update_one({"user_id": uid}, {"$set": {"is_premium": True, "revenuecat_synced_at": now().isoformat()}})
     elif ev_type in ("EXPIRATION", "BILLING_ISSUE"):
         await db.users.update_one({"user_id": uid}, {"$set": {"is_premium": False, "revenuecat_synced_at": now().isoformat()}})
+    if ev_type in ("NON_RENEWING_PURCHASE", "INITIAL_PURCHASE"):
+        tx_id = str(ev.get("transaction_id") or ev.get("id") or "")
+        price_amt = float(ev.get("price_in_purchased_currency") or ev.get("price") or 0)
+        if tx_id and price_amt > 0:
+            await _credit_rc_wallet_once(uid, cents(price_amt), tx_id, str(ev.get("product_id") or "revenuecat_pack"))
     return {"ok": True, "event": ev_type}
+
+
+def _use_revenuecat_bookings() -> bool:
+    mode = (os.environ.get("PAYMENT_PROVIDER") or "revenuecat").strip().lower()
+    if mode == "stripe" and _has_real_stripe_key():
+        return False
+    return True
+
+
+async def _credit_rc_wallet_once(user_id: str, amount_cents: int, tx_id: str, product_id: str = "rc_credits") -> bool:
+    """Idempotently credit a user's RevenueCat booking wallet for a transaction_id."""
+    if amount_cents <= 0 or not tx_id:
+        return False
+    existing = await db.payment_transactions.find_one({"session_id": f"rc_{tx_id}"}, {"_id": 0, "session_id": 1})
+    if existing:
+        return False
+    await db.users.update_one(
+        {"user_id": user_id},
+        {"$inc": {"rc_wallet_cents": amount_cents}, "$set": {"updated_at": now().isoformat()}},
+    )
+    await db.payment_transactions.insert_one({
+        "session_id": f"rc_{tx_id}",
+        "stripe_payment_intent_id": f"rc_{tx_id}",
+        "user_id": user_id,
+        "job_id": None,
+        "amount_cents": amount_cents,
+        "currency": "usd",
+        "kind": f"revenuecat_credits ({product_id})",
+        "status": "completed",
+        "payment_status": "paid",
+        "created_at": now(),
+        "updated_at": now(),
+    })
+    return True
+
+
+async def _sync_rc_consumables(user_id: str) -> dict:
+    """Fetch subscriber non_subscriptions from RevenueCat REST API and credit any new purchases."""
+    rc_key = (os.environ.get("REVENUECAT_SECRET_KEY") or "").strip()
+    credited_cents = 0
+    if rc_key:
+        url = f"https://api.revenuecat.com/v1/subscribers/{quote(user_id, safe='')}"
+        try:
+            async with httpx.AsyncClient(timeout=12) as c:
+                r = await c.get(url, headers={"Authorization": f"Bearer {rc_key}", "Accept": "application/json"})
+            if r.status_code in (200, 201):
+                sub = r.json().get("subscriber") or {}
+                non_subs = sub.get("non_subscriptions") or {}
+                for prod_id, purchases in non_subs.items():
+                    for p in (purchases or []):
+                        tx_id = str(p.get("id") or p.get("store_transaction_id") or "")
+                        amt_usd = float(p.get("price") or 0)
+                        if amt_usd <= 0:
+                            # Infer credit pack from product id if price omitted (e.g., gw_credits_100 -> $100)
+                            import re as _re
+                            m = _re.search(r"(\d+)", str(prod_id))
+                            amt_usd = float(m.group(1)) if m else 50.0
+                        if tx_id and await _credit_rc_wallet_once(user_id, cents(amt_usd), tx_id, str(prod_id)):
+                            credited_cents += cents(amt_usd)
+        except Exception as exc:
+            logger.warning("RevenueCat consumable sync error: %s", exc)
+    u = await db.users.find_one({"user_id": user_id}, {"_id": 0}) or {}
+    return {
+        "provider": "revenuecat",
+        "balance_cents": int(u.get("rc_wallet_cents") or 0),
+        "balance": round2(int(u.get("rc_wallet_cents") or 0) / 100),
+        "held_cents": int(u.get("rc_held_cents") or 0),
+        "held": round2(int(u.get("rc_held_cents") or 0) / 100),
+        "newly_credited": round2(credited_cents / 100),
+        "revenuecat_configured": bool(rc_key),
+        "web_billing_url": (os.environ.get("REVENUECAT_WEB_BILLING_URL") or "").strip() or None,
+    }
+
+
+@api.get("/wallet")
+async def get_wallet(user=Depends(current_user)):
+    u = await db.users.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    bal_c = int(u.get("rc_wallet_cents") or 0)
+    held_c = int(u.get("rc_held_cents") or 0)
+    return {
+        "provider": "revenuecat" if _use_revenuecat_bookings() else "stripe",
+        "balance_cents": bal_c,
+        "balance": round2(bal_c / 100),
+        "held_cents": held_c,
+        "held": round2(held_c / 100),
+        "revenuecat_configured": bool((os.environ.get("REVENUECAT_SECRET_KEY") or "").strip()),
+        "web_billing_url": (os.environ.get("REVENUECAT_WEB_BILLING_URL") or "").strip() or None,
+    }
+
+
+@api.post("/wallet/revenuecat/sync")
+async def sync_wallet_from_revenuecat(user=Depends(current_user)):
+    return await _sync_rc_consumables(user["id"])
+
+
+class WalletTopupIn(BaseModel):
+    amount: float = Field(default=100.0, ge=10.0, le=2000.0)
+
+
+@api.post("/wallet/topup")
+async def wallet_topup(body: WalletTopupIn, user=Depends(current_user)):
+    """Start RevenueCat Web Billing checkout or add RevenueCat sandbox booking credits."""
+    web_url = (os.environ.get("REVENUECAT_WEB_BILLING_URL") or "").strip()
+    if web_url:
+        sep = "&" if "?" in web_url else "?"
+        return {"url": f"{web_url}{sep}app_user_id={quote(user['id'], safe='')}&amount={body.amount:.2f}"}
+    tx_id = f"topup_{uuid.uuid4().hex[:14]}"
+    await _credit_rc_wallet_once(user["id"], cents(body.amount), tx_id, f"gw_credits_{int(body.amount)}")
+    u = await db.users.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    bal_c = int(u.get("rc_wallet_cents") or 0)
+    return {
+        "ok": True,
+        "sandbox": True,
+        "added": round2(body.amount),
+        "balance": round2(bal_c / 100),
+        "balance_cents": bal_c,
+    }
 
 
 @api.post("/auth/logout")
@@ -1260,7 +1382,9 @@ async def stripe_customer(user: dict) -> str:
 
 
 async def card_for(user: dict) -> tuple[str, str]:
-    """Customer + saved card of a client. Sample/test people get Stripe's test card in test mode."""
+    """Customer + saved payment method. In RevenueCat booking mode, uses RevenueCat Booking Wallet."""
+    if _use_revenuecat_bookings():
+        return f"rc_user_{user['user_id']}", "pm_revenuecat_wallet"
     if user.get("payment_method_id"):
         return user.get("stripe_customer_id") or f"cus_sandbox_{user['user_id'][:12]}", user["payment_method_id"]
     if user.get("is_demo") and test_mode():
@@ -1283,8 +1407,23 @@ async def card_for(user: dict) -> tuple[str, str]:
 
 
 async def hold_card(job: dict, amount_cents: int) -> Optional[str]:
-    """Place a manual-capture authorization hold on the client's saved card when submitting a job."""
+    """Place a pre-authorization hold on RevenueCat Booking Credits (or Stripe card)."""
     customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
+    if _use_revenuecat_bookings():
+        bal = int((customer or {}).get("rc_wallet_cents") or 0)
+        if bal < amount_cents:
+            need = round2((amount_cents - bal) / 100)
+            raise HTTPException(402, f"Insufficient RevenueCat Booking Credits. Please add at least ${need:.2f} in credits.")
+        await db.users.update_one(
+            {"user_id": job["customer_id"]},
+            {"$inc": {"rc_wallet_cents": -amount_cents, "rc_held_cents": amount_cents}},
+        )
+        pi_id = f"rc_hold_{uuid.uuid4().hex[:16]}"
+        await db.payment_transactions.insert_one({
+            "session_id": pi_id, "stripe_payment_intent_id": pi_id, "user_id": job["customer_id"], "job_id": job["id"],
+            "amount_cents": amount_cents, "currency": "usd", "kind": "revenuecat_hold", "status": "authorized", "payment_status": "held",
+            "created_at": now(), "updated_at": now()})
+        return pi_id
     cust, pm = await card_for(customer)
     if _sandbox_payments() or str(pm).startswith("pm_sandbox_"):
         pi_id = f"pi_sandbox_hold_{uuid.uuid4().hex[:16]}"
@@ -1317,6 +1456,18 @@ async def capture_hold(job: dict) -> Optional[str]:
     hold_id = job.get("payment_hold_intent_id")
     if not hold_id:
         return None
+    if str(hold_id).startswith("rc_hold_"):
+        amt = int(job.get("hold_amount_cents") or cents(job["price"]))
+        await db.users.update_one({"user_id": job["customer_id"]}, {"$inc": {"rc_held_cents": -amt}})
+        await db.payment_transactions.update_one(
+            {"stripe_payment_intent_id": hold_id},
+            {"$set": {"kind": "revenuecat_job_accepted", "status": "completed", "payment_status": "paid", "updated_at": now()}},
+        )
+        await db.jobs.update_one(
+            {"id": job["id"]},
+            {"$set": {"hold_status": "captured"}, "$push": {"payment_intents": {"id": hold_id, "amount_cents": amt}}},
+        )
+        return hold_id
     if _sandbox_payments() or str(hold_id).startswith("pi_sandbox_"):
         amt = int(job.get("hold_amount_cents") or cents(job["price"]))
         await db.payment_transactions.update_one(
@@ -1351,6 +1502,17 @@ async def release_hold(job: dict) -> bool:
     hold_id = job.get("payment_hold_intent_id")
     if not hold_id or job.get("hold_status") != "authorized":
         return False
+    if str(hold_id).startswith("rc_hold_"):
+        amt = int(job.get("hold_amount_cents") or cents(job["price"]))
+        await db.users.update_one(
+            {"user_id": job["customer_id"]},
+            {"$inc": {"rc_wallet_cents": amt, "rc_held_cents": -amt}},
+        )
+        await db.payment_transactions.update_one(
+            {"stripe_payment_intent_id": hold_id},
+            {"$set": {"status": "cancelled", "payment_status": "released", "updated_at": now()}},
+        )
+        return True
     if _sandbox_payments() or str(hold_id).startswith("pi_sandbox_"):
         await db.payment_transactions.update_one(
             {"stripe_payment_intent_id": hold_id},
@@ -1372,6 +1534,19 @@ async def release_hold(job: dict) -> bool:
 
 async def charge(job: dict, amount_cents: int, what: str) -> str:
     customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
+    if _use_revenuecat_bookings():
+        bal = int((customer or {}).get("rc_wallet_cents") or 0)
+        if bal < amount_cents:
+            need = round2((amount_cents - bal) / 100)
+            raise HTTPException(402, f"Insufficient RevenueCat Booking Credits. Please add at least ${need:.2f}.")
+        await db.users.update_one({"user_id": job["customer_id"]}, {"$inc": {"rc_wallet_cents": -amount_cents}})
+        pi_id = f"rc_chg_{uuid.uuid4().hex[:16]}"
+        await db.payment_transactions.insert_one({
+            "session_id": pi_id, "stripe_payment_intent_id": pi_id, "user_id": job["customer_id"], "job_id": job["id"],
+            "amount_cents": amount_cents, "currency": "usd", "kind": f"revenuecat_{what}", "status": "completed", "payment_status": "paid",
+            "created_at": now(), "updated_at": now()})
+        await db.jobs.update_one({"id": job["id"]}, {"$push": {"payment_intents": {"id": pi_id, "amount_cents": amount_cents}}})
+        return pi_id
     cust, pm = await card_for(customer)
     if _sandbox_payments() or str(pm).startswith("pm_sandbox_"):
         pi_id = f"pi_sandbox_{uuid.uuid4().hex[:16]}"
@@ -1407,7 +1582,22 @@ async def refund(job: dict, amount_cents: Optional[int] = None) -> None:
         amt = p["amount_cents"] if left is None else min(left, p["amount_cents"])
         if amt <= 0:
             continue
-        if _sandbox_payments() or str(p.get("id") or "").startswith("pi_sandbox_"):
+        if str(p.get("id") or "").startswith(("rc_hold_", "rc_chg_")):
+            await db.users.update_one({"user_id": job["customer_id"]}, {"$inc": {"rc_wallet_cents": amt}})
+            await db.payment_transactions.insert_one({
+                "session_id": f"rc_ref_{uuid.uuid4().hex[:14]}",
+                "stripe_payment_intent_id": p["id"],
+                "user_id": job["customer_id"],
+                "job_id": job["id"],
+                "amount_cents": -amt,
+                "currency": "usd",
+                "kind": "revenuecat_refund",
+                "status": "refunded",
+                "payment_status": "refunded",
+                "created_at": now(),
+                "updated_at": now(),
+            })
+        elif _sandbox_payments() or str(p.get("id") or "").startswith("pi_sandbox_"):
             await db.payment_transactions.insert_one({
                 "session_id": f"re_sandbox_{uuid.uuid4().hex[:14]}",
                 "stripe_payment_intent_id": p["id"],

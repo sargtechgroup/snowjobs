@@ -242,17 +242,26 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def _parse_dt(val) -> datetime:
+    if isinstance(val, str):
+        val = datetime.fromisoformat(val)
+    return val.replace(tzinfo=val.tzinfo or timezone.utc)
+
+
 @api.get("/auth/mobile-bounce")
-async def mobile_bounce(return_uri: str, request: Request):
+async def mobile_bounce(return_uri: str, request: Request, session_id: Optional[str] = None):
     if not return_uri_ok(return_uri, request):
         raise HTTPException(400, "Invalid return address")
-    target_json = json.dumps(return_uri)
+    if session_id:
+        sep = "&" if "?" in return_uri else "?"
+        return RedirectResponse(f"{return_uri.split('#')[0]}{sep}session_id={quote(session_id, safe='')}", 303)
+    target_json = json.dumps(return_uri.split("#")[0])
     html = f"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Returning to YardHero…</title>
 <style>body{{font-family:-apple-system,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#F7F7F5;color:#111}}
-.box{{text-align:center;padding:24px}}a{{display:inline-block;margin-top:16px;padding:12px 24px;background:#2F5233;color:#fff;border-radius:10px;text-decoration:none;font-weight:600}}</style>
-</head><body><div class="box"><p>Signing you into YardHero…</p><a id="go" href="#">Open YardHero</a></div>
+.box{{text-align:center;padding:24px;max-width:340px}}a{{display:block;margin-top:18px;padding:14px 24px;background:#2F5233;color:#fff;border-radius:12px;text-decoration:none;font-weight:700;font-size:16px}}p{{color:#555;font-size:14px}}</style>
+</head><body><div class="box"><h2 style="margin:0 0 8px;color:#2F5233">YardHero</h2><p>Tap the button below to return to the app.</p><a id="go" href="#">Open YardHero</a></div>
 <script>
 (function(){{
   var base = {target_json};
@@ -263,7 +272,7 @@ async def mobile_bounce(return_uri: str, request: Request):
     dest = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'session_id=' + m[1];
   }}
   document.getElementById('go').href = dest;
-  window.location.replace(dest);
+  window.location.href = dest;
 }})();
 </script></body></html>"""
     return HTMLResponse(html)
@@ -305,7 +314,7 @@ async def google_callback(request: Request, code: Optional[str] = None, state: O
         raise HTTPException(400, "Sign-in could not be verified. Please try again from the app.")
     item = await db.auth_states.find_one({"state": digest(state)}, {"_id": 0})
     used = await db.auth_states.update_one({"state": digest(state), "used": {"$ne": True}}, {"$set": {"used": True}})
-    if not item or not used.modified_count or item["expires_at"].replace(tzinfo=item["expires_at"].tzinfo or timezone.utc) < now():
+    if not item or not used.modified_count or _parse_dt(item["expires_at"]) < now():
         raise HTTPException(400, "This sign-in link has expired. Please try again from the app.")
     if error or not code:
         return RedirectResponse(item["return_uri"], 303)
@@ -327,7 +336,13 @@ async def google_callback(request: Request, code: Optional[str] = None, state: O
     await db.auth_codes.insert_one({"code": digest(one_time), "email": info["email"], "name": info.get("name"),
                                     "picture": info.get("picture"), "google_sub": info["sub"],
                                     "expires_at": now() + timedelta(minutes=2)})
-    res = RedirectResponse(f"{item['return_uri'].split('#')[0]}#session_id={one_time}", 303)
+    base_return = item["return_uri"].split("#")[0]
+    if urlparse(base_return).scheme in ("http", "https"):
+        dest = f"{base_return}#session_id={one_time}"
+    else:
+        sep = "&" if "?" in base_return else "?"
+        dest = f"{base_return}{sep}session_id={one_time}"
+    res = RedirectResponse(dest, 303)
     res.delete_cookie("google_state", path="/")
     return res
 
@@ -338,7 +353,7 @@ async def auth_session(body: SessionIn, request: Request, response: Response):
         key = digest(body.session_id)
         data = await db.auth_codes.find_one({"code": key}, {"_id": 0})
         used = await db.auth_codes.update_one({"code": key, "used": {"$ne": True}}, {"$set": {"used": True}})
-        if not data or not used.modified_count or data["expires_at"].replace(tzinfo=data["expires_at"].tzinfo or timezone.utc) < now():
+        if not data or not used.modified_count or _parse_dt(data["expires_at"]) < now():
             raise HTTPException(401, "Invalid session_id")
         data["session_token"] = secrets.token_urlsafe(32)
     else:

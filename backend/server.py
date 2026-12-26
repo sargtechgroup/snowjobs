@@ -3801,12 +3801,18 @@ class OwnerUserUpdateIn(BaseModel):
     posting_paused: Optional[bool] = None
     is_owner: Optional[bool] = None
     is_staff: Optional[bool] = None
+    password: Optional[str] = Field(None, min_length=10, max_length=128)
 
 
 @api.patch("/owner/users/{user_id}")
 async def owner_update_user(user_id: str, body: OwnerUserUpdateIn, user=Depends(current_user)):
     require_owner(user)
-    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    updates = {k: v for k, v in body.model_dump().items() if v is not None and k != "password"}
+    if body.password is not None:
+        _validate_password_strength(body.password)
+        updates["password_hash"] = await run_in_threadpool(_hash_password_sync, body.password)
+        updates["failed_login_attempts"] = 0
+        updates["locked_until"] = None
     if not updates:
         raise HTTPException(400, "No fields to update")
     updates["updated_at"] = now().isoformat()

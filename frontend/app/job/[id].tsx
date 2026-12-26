@@ -38,6 +38,7 @@ export default function JobDetail() {
   const [sheet, setSheet] = useState<"before" | "after" | null>(null);
   const [newPrice, setNewPrice] = useState("");
   const [priceNote, setPriceNote] = useState("");
+  const [tipInput, setTipInput] = useState("");
   const [stars, setStars] = useState(5);
   const [comment, setComment] = useState("");
   const [reason, setReason] = useState("");
@@ -108,6 +109,12 @@ export default function JobDetail() {
       });
       return handle<Job>(res);
     }, `${kind === "before" ? "Before" : "After"} photo saved`);
+
+  const sendTip = async (amt: number) => {
+    if (!(amt >= 1 && amt <= 500)) return toast("Enter a tip between $1 and $500", "error");
+    await run("tip", post("tip", { amount: Math.round(amt * 100) / 100 }), `Tipped ${money(amt)} — 100% goes to your contractor`);
+    setTipInput("");
+  };
 
   const proposePrice = () => {
     const p = parseFloat(newPrice);
@@ -274,7 +281,7 @@ export default function JobDetail() {
           </View>
           {isCustomer ? null : (
           <View style={styles.line}>
-            <Text style={styles.body}>Your payout</Text>
+            <Text style={styles.body}>Your payout{job.tip_amount ? ` (includes ${money(job.tip_amount)} tip)` : ""}</Text>
             <Text style={[styles.lineAmt, { color: colors.brandPrimary }]} testID="job-payout">{money(job.contractor_share)}</Text>
           </View>
           )}
@@ -360,6 +367,65 @@ export default function JobDetail() {
             <Stars value={stars} onChange={setStars} size={34} testID="rate-star" />
             <TextInput testID="rate-comment-input" value={comment} onChangeText={setComment} multiline placeholder="Anything to add? (optional)" placeholderTextColor={colors.muted} style={[styles.field, styles.multi]} maxLength={500} />
             <Button testID="rate-submit-button" title="Submit rating" loading={busy === "rate"} onPress={() => run("rate", post("rate", { stars, comment }), "Thanks for rating!")} />
+          </View>
+        ) : null}
+
+        {done && isCustomer ? (
+          <View style={styles.card} testID="tip-card">
+            <Text style={styles.title}>{job.tip_amount ? "Tip sent" : "Add a tip"}</Text>
+            {job.tip_amount ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                <Ionicons name="heart" size={18} color={colors.brandPrimary} />
+                <Text style={styles.body}>
+                  You tipped {money(job.tip_amount)} (charged separately — 100% goes to {job.contractor_name ?? "your contractor"}).
+                </Text>
+              </View>
+            ) : (
+              <>
+                <Text style={styles.body}>
+                  Optional gratuity charged separately after job completion. {job.contractor_name ?? "Your contractor"} receives 100% of your tip.
+                </Text>
+                <View style={{ flexDirection: "row", gap: space.sm }}>
+                  {[5, 10, 15, 20].map((v) => (
+                    <Pressable
+                      key={v}
+                      testID={`tip-preset-${v}`}
+                      onPress={() => setTipInput(String(v))}
+                      style={{
+                        flex: 1,
+                        alignItems: "center",
+                        paddingVertical: 10,
+                        borderRadius: radius.md,
+                        borderWidth: 1,
+                        borderColor: tipInput === String(v) ? colors.brandPrimary : colors.border,
+                        backgroundColor: tipInput === String(v) ? colors.brandPrimary : colors.surface,
+                      }}
+                    >
+                      <Text style={{ fontFamily: font.bold, fontSize: 14, color: tipInput === String(v) ? colors.onBrandPrimary : colors.onSurface }}>
+                        ${v}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+                <TextInput
+                  testID="tip-custom-input"
+                  value={tipInput}
+                  onChangeText={(t) => setTipInput(t.replace(/[^0-9.]/g, ""))}
+                  keyboardType="decimal-pad"
+                  placeholder="Custom tip amount ($)"
+                  placeholderTextColor={colors.muted}
+                  style={styles.field}
+                />
+                <Button
+                  testID="tip-submit-button"
+                  title={tipInput ? `Send ${money(parseFloat(tipInput) || 0)} tip` : "Send tip"}
+                  icon="heart-outline"
+                  loading={busy === "tip"}
+                  disabled={!(parseFloat(tipInput) >= 1)}
+                  onPress={() => sendTip(parseFloat(tipInput))}
+                />
+              </>
+            )}
           </View>
         ) : null}
 

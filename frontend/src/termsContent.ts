@@ -15,6 +15,7 @@ export const TERMS_SECTIONS: TermsSection[] = [
       "Accurate Job Details: When posting a snow removal, lawn care, or yard work job, you must provide an accurate service address, approximate area (sq ft), property conditions, and clear access instructions.",
       "Property Access & Safety: You are responsible for ensuring the contractor has safe, lawful access to the work area (including unlocked gates, cleared vehicles or obstacles, and pets kept indoors).",
       "Payment Authorization: A valid payment card on file is required to post a job. Your card is charged when an approved contractor accepts your job, at the upfront agreed price shown before posting.",
+      "Optional Post-Job Tips: Tips are never applied to the initial job payment. After a job is completed, you may optionally add a tip as a separate charge to your card on file. Your contractor receives 100% of every tip.",
       "Photo Verification & Review: Contractors upload before and after photos for every job. You may review the completed work and photos, leave a rating, or open a dispute if work was not completed as described.",
       "Respectful Conduct: Harassment, unsafe working conditions, or attempts to circumvent platform payments with a contractor met through YardHero may result in posting suspension or account termination.",
     ],
@@ -28,6 +29,7 @@ export const TERMS_SECTIONS: TermsSection[] = [
       "Mandatory Photo Proof: You must take and upload a clear 'before' photo prior to starting work and a clear 'after' photo upon completion. Jobs without verifiable photo proof may be ineligible for payout.",
       "Service Quality & Punctuality: Once you accept a job, you agree to complete it safely, thoroughly, and within the scheduled window. Repeated cancellations, no-shows, or poor quality work may result in removal from the platform.",
       "Payouts & Holds: Your payout for each job is shown upfront before you accept. Payouts require a connected bank account through our payment processor (Stripe). Your first cashout unlocks 7 days after your first completed job; thereafter, each completed job unlocks for cashout 24 hours after completion, subject to no open disputes.",
+      "Tips (100% to Contractor): Clients may optionally add a tip after a job is completed. Tips are charged separately from the job payment, and Contractors receive 100% of all tips with zero platform commission.",
     ],
   },
   {
@@ -50,6 +52,7 @@ export const TERMS_SECTIONS: TermsSection[] = [
       "Refund Processing: Approved refunds are returned to the original payment method. Processing times depend on your card issuer (typically 5–10 business days).",
       "Loyalty & Referral Promos: Loyalty discounts, welcome offers, and neighbour referral credits apply automatically to eligible jobs as displayed at checkout. Cancelled or refunded jobs do not count toward loyalty milestones.",
       "Promo Restrictions: Promotional discounts have no cash value, are non-transferable, cannot be combined unless explicitly stated, and may be modified, expired, or revoked if fraud, self-referral, or duplicate-account abuse is detected.",
+      "Tips Are Non-Refundable: Because tips are voluntary gratuities added after job completion and paid 100% to the contractor, tips are final and non-refundable once charged.",
     ],
   },
   {

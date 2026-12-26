@@ -1697,6 +1697,10 @@ def _build_receipt_data(job: dict, client_user: Optional[dict], contractor_user:
     if abs(diff) >= 0.01:
         est_lines.append({"label": "Approved price adjustment", "amount": diff})
 
+    tip_amount = round2(job.get("tip_amount") or 0)
+    if tip_amount > 0:
+        est_lines.append({"label": "Tip (charged separately)", "amount": tip_amount})
+
     tax_rate = float(os.environ.get("TAX_RATE") or 0)
     if tax_rate > 0:
         subtotal = round2(final_price / (1 + tax_rate))
@@ -1704,9 +1708,12 @@ def _build_receipt_data(job: dict, client_user: Optional[dict], contractor_user:
     else:
         subtotal = final_price
         tax_amount = 0.0
+    grand_total = round2(final_price + tip_amount)
 
     pis = job.get("payment_intents") or []
     last_pi = pis[-1] if pis else None
+    if isinstance(last_pi, dict):
+        last_pi = last_pi.get("id")
     payment_ref = (f"{last_pi[:7]}...{last_pi[-4:]}" if isinstance(last_pi, str) and len(last_pi) > 12 else last_pi)
     charged = bool(pis) or job.get("status") in ("accepted", "in_progress", "completed", "paid")
     if job.get("status") == "cancelled":
@@ -1745,7 +1752,8 @@ def _build_receipt_data(job: dict, client_user: Optional[dict], contractor_user:
         "lines": est_lines,
         "subtotal": subtotal,
         "tax_amount": tax_amount,
-        "total": final_price,
+        "tip_amount": tip_amount,
+        "total": grand_total,
         "payment_ref": payment_ref,
         "before_photo": job.get("before_photo"),
         "after_photo": job.get("after_photo"),
@@ -1868,6 +1876,36 @@ async def send_receipt(job_id: str, base: str) -> None:
         logger.warning("receipt for job %s not sent: %s", job_id, getattr(exc, "detail", exc))
         state = "failed"
     await db.jobs.update_one({"id": job_id}, {"$set": {"receipt_status": state}})
+
+
+class TipIn(BaseModel):
+    amount: float = Field(ge=1.0, le=500.0)
+
+
+@api.post("/jobs/{job_id}/tip")
+async def tip_job(job_id: str, body: TipIn, user=Depends(current_user)):
+    """Optional tip charged separately AFTER job completion. 100% goes to the contractor."""
+    job = await get_job(job_id)
+    if job["customer_id"] != user["id"]:
+        raise HTTPException(403, "Only the client can tip for this job")
+    if job["status"] not in ("completed", "paid"):
+        raise HTTPException(400, "Tips can only be added after the job is completed")
+    if job.get("tip_amount"):
+        raise HTTPException(400, "A tip has already been added to this job")
+    if not job.get("contractor_id"):
+        raise HTTPException(400, "No contractor assigned to this job")
+    tip = round2(body.amount)
+    pi_id = await charge(job, int(round(tip * 100)), "tip")
+    new_share = round2(float(job.get("contractor_share") or 0) + tip)
+    changes = {
+        "tip_amount": tip,
+        "tip_at": now().isoformat(),
+        "tip_payment_intent_id": pi_id,
+        "contractor_share": new_share,
+    }
+    if job.get("payout_status") == "paid":
+        changes["tip_payout_pending"] = tip
+    return await transition(job_id, {}, changes)
 
 
 @api.get("/jobs/{job_id}/receipt")

@@ -96,6 +96,8 @@ export type Job = {
   after_photo: { path: string; at: string } | null;
   status: JobStatus;
   payout_status: string | null;
+  tip_amount?: number;
+  tip_at?: string | null;
   lat: number | null;
   lng: number | null;
   is_demo?: boolean;

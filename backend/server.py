@@ -436,7 +436,7 @@ def estimate(pricing: dict, service: str, sqft: int, conditions: list[str]) -> d
     for c in valid:
         amt = base * conds[c]["pct"]
         extra += amt
-        lines.append({"label": f"{conds[c]['label']} (+{round(conds[c]['pct'] * 100)}%)", "amount": round2(amt)})
+        lines.append({"label": conds[c]["label"], "amount": round2(amt)})
     if surge and service == "snow":  # storm surge applies to snow jobs posted while it is on
         amt = (base + extra) * (surge["multiplier"] - 1)
         extra += amt
@@ -488,7 +488,7 @@ async def with_loyalty(est: dict, user_id: str) -> dict:
     if kind:
         off = round2(est["total"] * LOYALTY_PCT)
         label = {"welcome": "Welcome discount", "loyalty": "Loyalty discount", "referral": "Neighbour invite discount"}[kind]
-        est["lines"].append({"label": f"{label} (−{est['loyalty']['pct']}%)", "amount": -off})
+        est["lines"].append({"label": label, "amount": -off})
         est.update({f"{kind}_discount": off, "discount_kind": kind, "total": round2(est["total"] - off),
                     "platform_fee": round2(est["total"] - off - est["contractor_share"])})
     return est

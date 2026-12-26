@@ -178,7 +178,7 @@ export default function PostScreen() {
             ))}
             {est.loyalty ? (
               <Text style={[styles.hint, { color: colors.brandPrimary }]} testID="loyalty-note">
-                {est.discount_kind === "welcome" ? `Welcome! Your neighbour's invite gives you ${est.loyalty.pct}% off your first job.` : est.discount_kind === "referral" ? `Thanks for inviting a neighbour: ${est.loyalty.pct}% off this job.` : est.loyalty.ready ? `Thank you for booking with us: ${est.loyalty.pct}% loyalty discount applied to this job.` : `${est.loyalty.jobs_to_go} more finished job${est.loyalty.jobs_to_go === 1 ? "" : "s"} until ${est.loyalty.pct}% off your next one.`}
+                {est.discount_kind === "welcome" ? "Welcome! Your neighbour's invite gives you a discount on your first job." : est.discount_kind === "referral" ? "Thanks for inviting a neighbour: a discount is applied to this job." : est.loyalty.ready ? "Thank you for booking with us: loyalty discount applied to this job." : `${est.loyalty.jobs_to_go} more finished job${est.loyalty.jobs_to_go === 1 ? "" : "s"} until a loyalty discount on your next one.`}
               </Text>
             ) : null}
             {est.surge ? <Text style={[styles.hint, { color: colors.onSurface }]} testID="surge-notice">Storm surge is on: snow jobs cost ×{est.surge} right now because of heavy snow. It ends automatically.</Text> : null}

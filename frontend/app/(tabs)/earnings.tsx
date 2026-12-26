@@ -92,7 +92,7 @@ export default function EarningsScreen() {
 
   return (
     <View style={styles.root} testID="earnings-screen">
-      <Header title="Earnings" subtitle={`You keep ${pct}% · app commission ${100 - pct}%`} />
+      <Header title="Earnings" subtitle="Your payouts & job summary" />
       {error ? (
         <Centered testID="earnings-error">
           <Text style={styles.txLabel}>{error}</Text>
@@ -121,10 +121,9 @@ export default function EarningsScreen() {
           </View>
 
           <View style={styles.card} testID="commission-card">
-            <Text style={styles.cardTitle}>Your commission</Text>
-            <Row label={`Jobs total (${data.jobs_done})`} value={money(data.jobs_total)} />
-            <Row label={`App commission (${100 - pct}%)`} value={`− ${money(data.commission_paid)}`} />
-            <Row label={`You earned (${pct}%)`} value={money(data.total_earned)} bold testID="earnings-total" />
+            <Text style={styles.cardTitle}>Earnings summary</Text>
+            <Row label={`Completed jobs`} value={String(data.jobs_done)} />
+            <Row label="Total earned" value={money(data.total_earned)} bold testID="earnings-total" />
           </View>
 
           <View style={styles.card} testID="payout-setup-card">
@@ -172,7 +171,7 @@ export default function EarningsScreen() {
               <Pressable key={t.id} testID={`earning-row-${t.id}`} onPress={() => router.push(`/job/${t.id}`)} style={styles.tx}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.txLabel}>{t.service_label}</Text>
-                  <Text style={styles.cardBody} numberOfLines={1}>{money(t.price)} job · {money(t.platform_fee)} commission</Text>
+                  <Text style={styles.cardBody} numberOfLines={1}>{t.address}</Text>
                 </View>
                 <View style={{ alignItems: "flex-end" }}>
                   <Text style={styles.txAmt}>+{money(t.contractor_share)}</Text>

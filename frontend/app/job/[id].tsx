@@ -273,16 +273,10 @@ export default function JobDetail() {
             <Text style={styles.total} testID="job-price">{money(job.price)}</Text>
           </View>
           {isCustomer ? null : (
-          <>
           <View style={styles.line}>
-            <Text style={styles.body}>Your payout (70%)</Text>
+            <Text style={styles.body}>Your payout</Text>
             <Text style={[styles.lineAmt, { color: colors.brandPrimary }]} testID="job-payout">{money(job.contractor_share)}</Text>
           </View>
-          <View style={styles.line}>
-            <Text style={styles.body}>{discountPct ? "App commission (after the client's discount)" : "App commission (30%)"}</Text>
-            <Text style={styles.lineAmt} testID="job-commission">{money(job.platform_fee)}</Text>
-          </View>
-          </>
           )}
           <Text style={styles.body} testID="job-payment-note">
             {charged
@@ -298,7 +292,7 @@ export default function JobDetail() {
             {isCustomer ? (
               <>
                 <Text style={styles.body}>
-                  {discountPct ? `Your ${discountPct}% discount still applies, so you would pay ${money(newPay)}. ` : ""}
+                  {discountPct ? `Your discount still applies, so you would pay ${money(newPay)}. ` : ""}
                   {newPay > job.price
                     ? `Approving charges your card ${money(newPay - job.price)} more.`
                     : `Approving refunds ${money(job.price - newPay)} to your card.`}

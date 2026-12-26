@@ -92,7 +92,7 @@ export default function FindScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface }} testID="find-screen">
-      <Header title="Find gigs" subtitle="Open jobs · you keep 70%">
+      <Header title="Find gigs" subtitle="Open jobs near you">
         <ChipRow
           testPrefix="find-filter"
           value={filter}

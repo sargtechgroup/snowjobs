@@ -40,7 +40,7 @@ export default function Profile() {
   useFocusEffect(loadRewards);
   const shareCode = async () => {
     try {
-      await Share.share({ message: `Join me on YardHero for snow, lawn and yard work. Sign up with my link and get ${rewards?.referral.pct}% off your first job: ${BACKEND}/api/invite/${rewards?.referral.code} (or add code ${rewards?.referral.code} in your Profile).` });
+      await Share.share({ message: `Join me on YardHero for snow, lawn and yard work. Sign up with my link and get a discount on your first job: ${BACKEND}/api/invite/${rewards?.referral.code} (or add code ${rewards?.referral.code} in your Profile).` });
     } catch {
       toast(`Your code is ${rewards?.referral.code}`, "success");
     }
@@ -89,7 +89,7 @@ export default function Profile() {
   const rows = isPro
     ? [
         ["briefcase-outline", "Independent contractor", "You're self-employed: set your own hours, use your own tools, handle your own taxes & insurance."],
-        ["pie-chart-outline", "70% of every job", "The app keeps a 30% commission for payments, support and finding customers."],
+        ["cash-outline", "Clear job payouts", "See your payout upfront before you accept any gig."],
         ["camera-outline", "Photo proof", "Before & after photos are required to start and complete every gig."],
       ]
     : [
@@ -141,7 +141,7 @@ export default function Profile() {
 
         {!isPro && rewards ? (
           <View style={[styles.row, { flexDirection: "column" }]} testID="loyalty-card">
-            <Text style={styles.rowTitle}>{rewards.loyalty.ready ? `Your next job is ${rewards.loyalty.pct}% off` : `${rewards.loyalty.pct}% off after every ${rewards.loyalty.every} finished jobs`}</Text>
+            <Text style={styles.rowTitle}>{rewards.loyalty.ready ? "Your next job has a loyalty discount" : `Loyalty discount after every ${rewards.loyalty.every} finished jobs`}</Text>
             <View style={{ flexDirection: "row", gap: space.sm }} testID="loyalty-steps">
               {Array.from({ length: rewards.loyalty.every }, (_, i) => {
                 const done = i < rewards.loyalty.steps_done;
@@ -160,8 +160,8 @@ export default function Profile() {
 
         {!isPro && rewards ? (
           <View style={[styles.row, { flexDirection: "column" }]} testID="referral-card">
-            <Text style={styles.rowTitle}>Invite a neighbour, get {rewards.referral.pct}% off</Text>
-            <Text style={styles.email}>Share your link. Your neighbour gets {rewards.referral.pct}% off their first job, and when they finish it, your next job is {rewards.referral.pct}% off too.</Text>
+            <Text style={styles.rowTitle}>Invite a neighbour, get a discount</Text>
+            <Text style={styles.email}>Share your link. Your neighbour gets a discount on their first job, and when they finish it, you get a discount on your next job too.</Text>
             <Text style={styles.code} selectable testID="referral-code">{rewards.referral.code}</Text>
             <Button testID="referral-share-button" title="Share my invite link" icon="share-outline" variant="secondary" onPress={shareCode} />
             <Text style={styles.email} testID="referral-stats">

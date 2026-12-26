@@ -12,7 +12,7 @@ import { makeStyles, useTheme } from "@/src/theme";
 
 const OPTIONS: { role: Role; icon: string; title: string; body: string }[] = [
   { role: "customer", icon: "home", title: "I need work done", body: "Post snow, lawn or yard jobs, get an instant estimate and pay in the app." },
-  { role: "contractor", icon: "construct", title: "I want to earn", body: "Pick up nearby gigs as an independent contractor and keep 70% of every job." },
+  { role: "contractor", icon: "construct", title: "I want to earn", body: "Pick up nearby gigs as an independent contractor and get paid for every job." },
 ];
 
 export default function RoleScreen() {

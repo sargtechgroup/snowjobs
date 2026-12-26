@@ -233,6 +233,33 @@ def digest(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+@api.get("/auth/mobile-bounce")
+async def mobile_bounce(return_uri: str, request: Request):
+    if not return_uri_ok(return_uri, request):
+        raise HTTPException(400, "Invalid return address")
+    target_json = json.dumps(return_uri)
+    html = f"""<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Returning to YardHero…</title>
+<style>body{{font-family:-apple-system,system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#F7F7F5;color:#111}}
+.box{{text-align:center;padding:24px}}a{{display:inline-block;margin-top:16px;padding:12px 24px;background:#2F5233;color:#fff;border-radius:10px;text-decoration:none;font-weight:600}}</style>
+</head><body><div class="box"><p>Signing you into YardHero…</p><a id="go" href="#">Open YardHero</a></div>
+<script>
+(function(){{
+  var base = {target_json};
+  var src = (window.location.hash || '') + '&' + (window.location.search || '');
+  var m = src.match(/[?#&]session_id=([^&#]+)/);
+  var dest = base;
+  if (m) {{
+    dest = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'session_id=' + m[1];
+  }}
+  document.getElementById('go').href = dest;
+  window.location.replace(dest);
+}})();
+</script></body></html>"""
+    return HTMLResponse(html)
+
+
 @api.get("/auth/google/start")
 async def google_start(return_uri: str, request: Request):
     if not return_uri_ok(return_uri, request):
@@ -240,6 +267,13 @@ async def google_start(return_uri: str, request: Request):
     client_id = os.environ.get("GOOGLE_CLIENT_ID")
     if not (client_id and os.environ.get("GOOGLE_CLIENT_SECRET")):
         # Own Google keys not saved yet: use the hosted sign-in page so people can still log in.
+        # Hosted sign-in only redirects reliably to https:// URLs, so bounce exp:// / frontend:// through our HTTPS endpoint.
+        u = urlparse(return_uri)
+        if u.scheme not in ("http", "https"):
+            host = public_host(request)
+            scheme = "http" if host.split(":")[0] in ("localhost", "127.0.0.1") else "https"
+            bounce = f"{scheme}://{host}/api/auth/mobile-bounce?return_uri={quote(return_uri, safe='')}"
+            return RedirectResponse(f"https://auth.emergentagent.com/?redirect={quote(bounce, safe='')}", 302)
         return RedirectResponse(f"https://auth.emergentagent.com/?redirect={quote(return_uri, safe='')}", 302)
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     host = public_host(request)

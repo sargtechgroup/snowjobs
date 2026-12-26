@@ -1,5 +1,9 @@
+import asyncio
 import logging
 import os
+import smtplib
+import ssl
+from email.message import EmailMessage
 
 import httpx
 from fastapi import HTTPException
@@ -14,9 +18,51 @@ EMAIL_REPLY_TO = None
 BILLING_CODES = ("insufficient_credits", "integration_disabled", "daily_limit_reached")
 
 
+def _send_smtp_sync(to: list[str], subject: str, html: str) -> str:
+    host = os.environ["SMTP_HOST"].strip()
+    port = int(os.environ.get("SMTP_PORT") or 587)
+    user = (os.environ.get("SMTP_USER") or "").strip()
+    password = os.environ.get("SMTP_PASSWORD") or ""
+    sender = (os.environ.get("SMTP_FROM") or user or f"no-reply@{host}").strip()
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = f"{EMAIL_FROM_NAME} <{sender}>" if "<" not in sender else sender
+    msg["To"] = ", ".join(to)
+    if EMAIL_REPLY_TO:
+        msg["Reply-To"] = EMAIL_REPLY_TO
+    msg.set_content("Please view this message in an HTML-capable email client.")
+    msg.add_alternative(html, subtype="html")
+
+    ctx = ssl.create_default_context()
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=20, context=ctx) as server:
+            if user and password:
+                server.login(user, password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=20) as server:
+            server.ehlo()
+            if server.has_extn("starttls"):
+                server.starttls(context=ctx)
+                server.ehlo()
+            if user and password:
+                server.login(user, password)
+            server.send_message(msg)
+    return "smtp"
+
+
 async def send_email(*, to: list[str], subject: str, html: str, idempotency_key: str | None = None) -> str:
     """Send one email; `html` comes from a server-side template. Returns the provider id."""
     _assert_safe_email(subject, html)
+
+    if (os.environ.get("SMTP_HOST") or "").strip():
+        try:
+            return await asyncio.to_thread(_send_smtp_sync, to, subject, html)
+        except Exception as exc:
+            logger.error("SMTP send failed: %s", exc)
+            raise HTTPException(502, "Failed to send email")
+
     key = os.environ.get("EMERGENT_EMAIL_KEY")
     if not key:
         raise HTTPException(503, "Email is not configured yet")

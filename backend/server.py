@@ -535,6 +535,102 @@ async def auth_login(body: EmailLoginIn, request: Request, response: Response):
     return await _issue_session(user["user_id"], request, response)
 
 
+class ForgotPasswordIn(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+
+
+class ResetPasswordIn(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    code: str = Field(min_length=6, max_length=12)
+    new_password: str = Field(min_length=10, max_length=128)
+
+
+@api.post("/auth/forgot-password")
+async def auth_forgot_password(body: ForgotPasswordIn, request: Request):
+    ip = _client_ip(request)
+    _check_ip_rate_limit(ip)
+    email = body.email.strip().lower()
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(400, "Please enter a valid email address")
+
+    user = await db.users.find_one({"email": email}, {"_id": 0})
+    if user:
+        code = f"{secrets.randbelow(1000000):06d}"
+        reset_id = f"rst_{uuid.uuid4().hex[:12]}"
+        await db.password_resets.insert_one({
+            "id": reset_id,
+            "user_id": user["user_id"],
+            "email": email,
+            "code_hash": digest(f"{email}:{code}"),
+            "attempts": 0,
+            "used": False,
+            "expires_at": (now() + timedelta(minutes=15)).isoformat(),
+            "created_at": now().isoformat(),
+        })
+        html = (
+            "<div style='font-family:-apple-system,Segoe UI,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#111'>"
+            "<h2 style='color:#2F5233;margin-top:0'>YardHero Password Reset</h2>"
+            "<p>Use this one-time verification code in the YardHero app to set a new password:</p>"
+            f"<div style='font-size:32px;font-weight:800;letter-spacing:6px;padding:16px;text-align:center;"
+            f"background:#F7F7F5;border-radius:10px;border:1px solid #E2E5E2;margin:20px 0'>{code}</div>"
+            "<p style='color:#555;font-size:13px'>This code expires in 15 minutes. "
+            "For your security, passwords are encrypted and cannot be emailed in plain text. "
+            "If you didn't request this, you can safely ignore this message.</p></div>"
+        )
+        await send_email(to=[email], subject="Your YardHero password reset code", html=html, idempotency_key=reset_id)
+
+    return {"ok": True, "message": "If an account exists for that email, a 6-digit reset code has been sent."}
+
+
+@api.post("/auth/reset-password")
+async def auth_reset_password(body: ResetPasswordIn, request: Request, response: Response):
+    ip = _client_ip(request)
+    _check_ip_rate_limit(ip)
+    email = body.email.strip().lower()
+    code = body.code.strip().replace(" ", "")
+    _validate_password_strength(body.new_password)
+
+    recs = await db.password_resets.find({"email": email, "used": False}, {"_id": 0}).sort("created_at", -1).to_list(5)
+    rec = recs[0] if recs else None
+    if not rec:
+        _record_ip_failure(ip)
+        raise HTTPException(400, "Invalid or expired reset code")
+
+    exp = rec["expires_at"]
+    if isinstance(exp, str):
+        exp = datetime.fromisoformat(exp)
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    if exp < now() or int(rec.get("attempts") or 0) >= 5:
+        await db.password_resets.update_one({"id": rec["id"]}, {"$set": {"used": True}})
+        raise HTTPException(400, "This reset code has expired. Please request a new one.")
+
+    if not hmac.compare_digest(rec["code_hash"], digest(f"{email}:{code}")):
+        _record_ip_failure(ip)
+        attempts = int(rec.get("attempts") or 0) + 1
+        upd = {"attempts": attempts, **({"used": True} if attempts >= 5 else {})}
+        await db.password_resets.update_one({"id": rec["id"]}, {"$set": upd})
+        raise HTTPException(400, "Invalid or expired reset code")
+
+    pw_hash = await run_in_threadpool(_hash_password_sync, body.new_password)
+    await db.password_resets.update_one({"id": rec["id"]}, {"$set": {"used": True, "used_at": now().isoformat()}})
+    await db.users.update_one(
+        {"user_id": rec["user_id"]},
+        {"$set": {
+            "password_hash": pw_hash,
+            "failed_login_attempts": 0,
+            "locked_until": None,
+            "password_updated_at": now().isoformat(),
+        }},
+    )
+    # Revoke all old sessions so any compromised device is signed out immediately.
+    old_sessions = await db.user_sessions.find({"user_id": rec["user_id"]}, {"_id": 0}).to_list(100)
+    for s in old_sessions:
+        await db.user_sessions.delete_one({"session_token": s["session_token"]})
+
+    return await _issue_session(rec["user_id"], request, response)
+
+
 @api.get("/auth/me")
 async def me(user=Depends(current_user)):
     return public_user(user)

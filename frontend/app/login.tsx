@@ -18,13 +18,15 @@ export default function Login() {
   const styles = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const { signIn, signInWithEmail, registerWithEmail, clearError, error, busy } = useAuth();
+  const { signIn, signInWithEmail, registerWithEmail, requestPasswordReset, confirmPasswordReset, clearError, error, busy } = useAuth();
 
   const [role, setRole] = useState<Role>("customer");
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [resetCode, setResetCode] = useState("");
+  const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
   const [showPw, setShowPw] = useState(false);
 
   const pwChecks = [
@@ -38,12 +40,24 @@ export default function Login() {
   const canSubmit =
     !busy &&
     email.trim().includes("@") &&
-    (mode === "login" ? password.length > 0 : name.trim().length >= 2 && pwValid);
+    (mode === "login"
+      ? password.length > 0
+      : mode === "register"
+        ? name.trim().length >= 2 && pwValid
+        : resetSentMsg
+          ? resetCode.trim().length >= 6 && pwValid
+          : true);
 
-  const submit = () => {
+  const submit = async () => {
     if (!canSubmit) return;
     if (mode === "register") registerWithEmail(name, email, password, role);
-    else signInWithEmail(email, password, role);
+    else if (mode === "login") signInWithEmail(email, password, role);
+    else if (!resetSentMsg) {
+      const msg = await requestPasswordReset(email);
+      if (msg) setResetSentMsg(msg);
+    } else {
+      await confirmPasswordReset(email, resetCode, password, role);
+    }
   };
 
   return (
@@ -94,14 +108,14 @@ export default function Login() {
               <View style={styles.modeRow}>
                 <Pressable
                   testID="mode-login-tab"
-                  onPress={() => { setMode("login"); clearError(); }}
+                  onPress={() => { setMode("login"); setResetSentMsg(null); setResetCode(""); clearError(); }}
                   style={[styles.modeTab, mode === "login" && styles.modeTabActive]}
                 >
                   <Text style={[styles.modeText, mode === "login" && styles.modeTextActive]}>Sign in</Text>
                 </Pressable>
                 <Pressable
                   testID="mode-register-tab"
-                  onPress={() => { setMode("register"); clearError(); }}
+                  onPress={() => { setMode("register"); setResetSentMsg(null); setResetCode(""); clearError(); }}
                   style={[styles.modeTab, mode === "register" && styles.modeTabActive]}
                 >
                   <Text style={[styles.modeText, mode === "register" && styles.modeTextActive]}>Create account</Text>
@@ -110,6 +124,12 @@ export default function Login() {
 
               {error ? (
                 <Text style={styles.error} testID="login-error-text">{error}</Text>
+              ) : null}
+
+              {mode === "forgot" ? (
+                <Text style={styles.infoNote}>
+                  {resetSentMsg || "Enter your email and we'll send a 6-digit code to reset your password."}
+                </Text>
               ) : null}
 
               {mode === "register" ? (
@@ -138,26 +158,41 @@ export default function Login() {
                 textContentType="emailAddress"
               />
 
-              <View style={styles.pwWrap}>
+              {mode === "forgot" && resetSentMsg ? (
                 <TextInput
-                  testID="login-password-input"
-                  style={[styles.input, { flex: 1, borderWidth: 0, paddingRight: 0 }]}
-                  placeholder={mode === "register" ? "Strong password (10+ chars)" : "Password"}
+                  testID="reset-code-input"
+                  style={styles.input}
+                  placeholder="6-digit reset code from email"
                   placeholderTextColor={colors.muted}
-                  value={password}
-                  onChangeText={setPassword}
-                  secureTextEntry={!showPw}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  textContentType={mode === "register" ? "newPassword" : "password"}
-                  onSubmitEditing={submit}
+                  value={resetCode}
+                  onChangeText={setResetCode}
+                  keyboardType="number-pad"
+                  maxLength={6}
                 />
-                <Pressable onPress={() => setShowPw((s) => !s)} style={styles.eyeBtn} accessibilityLabel="Toggle password visibility">
-                  <Ionicons name={showPw ? "eye-off-outline" : "eye-outline"} size={20} color={colors.muted} />
-                </Pressable>
-              </View>
+              ) : null}
 
-              {mode === "register" ? (
+              {mode !== "forgot" || resetSentMsg ? (
+                <View style={styles.pwWrap}>
+                  <TextInput
+                    testID="login-password-input"
+                    style={[styles.input, { flex: 1, borderWidth: 0, paddingRight: 0 }]}
+                    placeholder={mode === "login" ? "Password" : "New strong password (10+ chars)"}
+                    placeholderTextColor={colors.muted}
+                    value={password}
+                    onChangeText={setPassword}
+                    secureTextEntry={!showPw}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    textContentType={mode === "login" ? "password" : "newPassword"}
+                    onSubmitEditing={submit}
+                  />
+                  <Pressable onPress={() => setShowPw((s) => !s)} style={styles.eyeBtn} accessibilityLabel="Toggle password visibility">
+                    <Ionicons name={showPw ? "eye-off-outline" : "eye-outline"} size={20} color={colors.muted} />
+                  </Pressable>
+                </View>
+              ) : null}
+
+              {mode === "register" || (mode === "forgot" && resetSentMsg) ? (
                 <View style={styles.checks}>
                   {pwChecks.map((c) => (
                     <View key={c.label} style={[styles.checkPill, c.ok && styles.checkPillOk]}>
@@ -170,12 +205,37 @@ export default function Login() {
 
               <Button
                 testID="email-auth-submit"
-                title={mode === "register" ? `Create ${role === "contractor" ? "Contractor" : "Client"} Account` : `Sign in as ${role === "contractor" ? "Contractor" : "Client"}`}
+                title={
+                  mode === "register"
+                    ? `Create ${role === "contractor" ? "Contractor" : "Client"} Account`
+                    : mode === "login"
+                      ? `Sign in as ${role === "contractor" ? "Contractor" : "Client"}`
+                      : resetSentMsg
+                        ? "Reset password & sign in"
+                        : "Email reset code"
+                }
                 icon="lock-closed-outline"
                 onPress={submit}
                 loading={busy}
                 disabled={!canSubmit}
               />
+
+              {mode === "login" ? (
+                <Pressable
+                  testID="forgot-password-link"
+                  onPress={() => { setMode("forgot"); setResetSentMsg(null); setResetCode(""); setPassword(""); clearError(); }}
+                  style={{ alignSelf: "center", paddingVertical: 4 }}
+                >
+                  <Text style={styles.linkText}>Forgot your password?</Text>
+                </Pressable>
+              ) : mode === "forgot" ? (
+                <Pressable
+                  onPress={() => { setMode("login"); setResetSentMsg(null); setResetCode(""); clearError(); }}
+                  style={{ alignSelf: "center", paddingVertical: 4 }}
+                >
+                  <Text style={styles.linkText}>Back to Sign in</Text>
+                </Pressable>
+              ) : null}
 
               <View style={styles.dividerRow}>
                 <View style={styles.dividerLine} />
@@ -275,5 +335,7 @@ const useStyles = makeStyles((c) => ({
   dividerText: { fontFamily: font.medium, fontSize: 12, color: c.muted },
   secRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 2 },
   secText: { fontFamily: font.medium, fontSize: 11, color: c.muted },
+  linkText: { fontFamily: font.semibold, fontSize: 13, color: c.brandPrimary },
+  infoNote: { fontFamily: font.medium, fontSize: 13, color: c.onSurface, backgroundColor: c.surfaceSecondary, padding: space.md, borderRadius: radius.md, borderWidth: 1, borderColor: c.border },
   error: { fontFamily: font.semibold, fontSize: 13, color: c.onError, backgroundColor: c.error, padding: space.md, borderRadius: radius.md, overflow: "hidden" },
 }));

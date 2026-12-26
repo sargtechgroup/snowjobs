@@ -16,6 +16,8 @@ type Ctx = {
   signIn: (role: Role) => Promise<void>;
   signInWithEmail: (email: string, password: string, role: Role) => Promise<void>;
   registerWithEmail: (name: string, email: string, password: string, role: Role) => Promise<void>;
+  requestPasswordReset: (email: string) => Promise<string | null>;
+  confirmPasswordReset: (email: string, code: string, newPassword: string, role: Role) => Promise<boolean>;
   clearError: () => void;
   wantRole: Role | null; // role picked on the login screen that still needs the role screen
   setWantRole: (r: Role | null) => void;
@@ -260,6 +262,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const requestPasswordReset = async (email: string): Promise<string | null> => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`${BACKEND}/api/auth/forgot-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not send reset code");
+      return data.message || "If an account exists for that email, a 6-digit reset code has been sent.";
+    } catch (e: any) {
+      setError(e?.message || "Could not send reset code. Please try again.");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const confirmPasswordReset = async (email: string, code: string, newPassword: string, role: Role): Promise<boolean> => {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch(`${BACKEND}/api/auth/reset-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim(), code: code.trim(), new_password: newPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not reset password");
+      await completeAuth(data.session_token, data.user, role);
+      return true;
+    } catch (e: any) {
+      setError(e?.message || "Could not reset password. Please try again.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const clearError = () => setError(null);
 
   const signOut = async () => {
@@ -277,7 +320,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, signIn, signInWithEmail, registerWithEmail, clearError, signOut, refresh, setUser: setUserState, error, purchaseIdentityError, busy, wantRole, setWantRole }}>
+    <AuthContext.Provider value={{ user, signIn, signInWithEmail, registerWithEmail, requestPasswordReset, confirmPasswordReset, clearError, signOut, refresh, setUser: setUserState, error, purchaseIdentityError, busy, wantRole, setWantRole }}>
       {children}
     </AuthContext.Provider>
   );

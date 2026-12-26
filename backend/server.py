@@ -830,6 +830,117 @@ async def me(user=Depends(current_user)):
     return public_user(user)
 
 
+class SelfProfilePatchIn(BaseModel):
+    name: Optional[str] = Field(None, min_length=2, max_length=80)
+    phone: Optional[str] = Field(None, max_length=40)
+    equipment: Optional[List[str]] = None
+
+
+@api.get("/profile/me")
+async def get_my_profile(user=Depends(current_user)):
+    """Full self-service profile for the signed-in Client and/or Contractor."""
+    await ensure_user_uuids(user)
+    fresh = await db.users.find_one({"user_id": user["id"]}, {"_id": 0, "password_hash": 0}) or user
+    uid = fresh["user_id"]
+
+    # Client stats
+    client_jobs = await db.jobs.find({"customer_id": uid, **LIVE}, {"_id": 0, "status": 1, "price": 1}).to_list(500)
+    client_completed = [j for j in client_jobs if j.get("status") == "completed"]
+    client_spent = round2(sum(float(j.get("price") or 0) for j in client_jobs if j.get("status") != "cancelled"))
+
+    # Contractor stats (payouts & tips only — never expose commission % splits)
+    pro_jobs = await db.jobs.find(
+        {"contractor_id": uid, **LIVE},
+        {"_id": 0, "id": 1, "status": 1, "contractor_share": 1, "tip_amount": 1, "mileage_km": 1, "rating": 1, "rating_comment": 1, "service_label": 1, "address": 1, "completed_at": 1},
+    ).sort("created_at", -1).to_list(500)
+    pro_completed = [j for j in pro_jobs if j.get("status") == "completed"]
+    pro_earned = round2(sum(float(j.get("contractor_share") or 0) for j in pro_completed))
+    pro_tips = round2(sum(float(j.get("tip_amount") or 0) for j in pro_completed))
+    pro_km = round2(sum(float(j.get("mileage_km") or 0) for j in pro_jobs))
+    pro_reviews = [
+        {
+            "job_id": j["id"],
+            "service": j.get("service_label") or "",
+            "stars": j.get("rating"),
+            "comment": j.get("rating_comment") or "",
+            "at": j.get("completed_at"),
+        }
+        for j in pro_jobs if j.get("rating") is not None
+    ][:15]
+
+    vet = fresh.get("vetting") or {}
+    return {
+        "user": public_user(fresh),
+        "account": {
+            "user_id": uid,
+            "client_uuid": fresh.get("client_uuid"),
+            "contractor_uuid": fresh.get("contractor_uuid"),
+            "name": fresh.get("name") or "",
+            "email": fresh.get("email") or "",
+            "role": fresh.get("role") or "customer",
+            "phone": fresh.get("phone") or vet.get("phone") or "",
+            "is_premium": bool(fresh.get("is_premium")),
+            "created_at": fresh.get("created_at"),
+            "terms_accepted_at": fresh.get("terms_accepted_at"),
+        },
+        "client_profile": {
+            "client_uuid": fresh.get("client_uuid"),
+            "rating": float(fresh.get("client_rating") or 5.0),
+            "rating_count": int(fresh.get("client_rating_count") or 0),
+            "posting_paused": bool(fresh.get("posting_paused")),
+            "total_bookings": len(client_jobs),
+            "completed_bookings": len(client_completed),
+            "total_spent": client_spent,
+            "wallet": {
+                "provider": "revenuecat" if _use_revenuecat_bookings() else "stripe",
+                "balance": round2(int(fresh.get("rc_wallet_cents") or 0) / 100),
+                "held": round2(int(fresh.get("rc_held_cents") or 0) / 100),
+            },
+        },
+        "contractor_profile": {
+            "contractor_uuid": fresh.get("contractor_uuid"),
+            "is_contractor": fresh.get("role") == "contractor" or bool(fresh.get("vetting_status")) or bool(fresh.get("contractor_uuid")),
+            "vetting_status": fresh.get("vetting_status") or "not_applied",
+            "vetting_rejection_reason": vet.get("rejection_reason"),
+            "is_insured": bool(vet.get("coi_photo")),
+            "phone": vet.get("phone") or fresh.get("phone") or "",
+            "experience": vet.get("experience") or "",
+            "equipment": list(fresh.get("equipment") or []),
+            "available_equipment": list(EQUIPMENT_KEYS),
+            "owns_truck": "truck" in (fresh.get("equipment") or []),
+            "rating": float(fresh.get("rating") or 5.0),
+            "rating_count": int(fresh.get("rating_count") or 0),
+            "contractor_paused": bool(fresh.get("contractor_paused")),
+            "contractor_pause_reason": fresh.get("contractor_pause_reason"),
+            "admin_review_required": bool(fresh.get("admin_review_required")),
+            "admin_review_reason": fresh.get("admin_review_reason"),
+            "completed_jobs": len(pro_completed),
+            "total_earned": pro_earned,
+            "total_tips": pro_tips,
+            "total_distance_km": pro_km,
+            "reviews": pro_reviews,
+        },
+    }
+
+
+@api.patch("/profile/me")
+async def update_my_profile(body: SelfProfilePatchIn, user=Depends(current_user)):
+    """Let a signed-in user or contractor update their own name, phone, and owned equipment."""
+    updates: dict = {}
+    if body.name is not None and body.name.strip():
+        updates["name"] = body.name.strip()
+    if body.phone is not None:
+        updates["phone"] = body.phone.strip()
+    if body.equipment is not None:
+        clean_eq = [e for e in body.equipment if e in EQUIPMENT_KEYS]
+        updates["equipment"] = sorted(set(clean_eq))
+    if not updates:
+        raise HTTPException(400, "No profile fields to update")
+    updates["updated_at"] = now().isoformat()
+    await db.users.update_one({"user_id": user["id"]}, {"$set": updates})
+    return await get_my_profile(user)
+
+
 @api.post("/subscription/sync")
 async def sync_revenuecat_subscription(user=Depends(current_user)):
     """Verify the user's GroundWorkr Plus ('pro') entitlement via RevenueCat REST API using REVENUECAT_SECRET_KEY."""

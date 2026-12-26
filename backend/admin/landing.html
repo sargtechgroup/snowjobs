@@ -732,7 +732,8 @@
         <button class="btn btn-primary btn-sm" onclick="openAuthModal('register')">Sign Up Free</button>
       </div>
       <div class="nav-actions" id="navAuthUser" style="display:none;">
-        <span id="navUserName" class="user-chip">Client</span>
+        <button id="navUserName" class="user-chip" type="button" style="border:1px solid var(--brand-tint);cursor:pointer;" onclick="openProfileModal()">Client</button>
+        <button class="btn btn-outline btn-sm" type="button" onclick="openProfileModal()">My Profile</button>
         <a href="#my-bookings" class="btn btn-outline btn-sm">My Bookings</a>
         <button class="btn btn-outline btn-sm" onclick="signOutClient()">Sign Out</button>
       </div>
@@ -1094,6 +1095,22 @@
       </div>
     </div>
   </footer>
+
+  <!-- My Profile Modal (Client & Contractor Self-Service) -->
+  <div id="profileModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:560px;">
+      <button class="modal-close" onclick="closeProfileModal()" aria-label="Close">&times;</button>
+      <div class="brand" style="font-size:17px;">
+        <img src="/logo.png" alt="GroundWorkr" style="width:30px;height:30px;border-radius:8px;" />
+        <span>My GroundWorkr Profile</span>
+      </div>
+      <div class="auth-tabs" style="margin:14px 0 16px;">
+        <button class="auth-tab active" id="profTabClient" type="button" onclick="switchProfileTab('client')">Client Profile</button>
+        <button class="auth-tab" id="profTabContractor" type="button" onclick="switchProfileTab('contractor')">Contractor Profile</button>
+      </div>
+      <div id="profileBody" style="font-size:13.5px;">Loading profile...</div>
+    </div>
+  </div>
 
   <!-- Auth Modal (Sign Up / Sign In / Forgot Password) -->
   <div id="authModal" class="modal-backdrop">
@@ -1609,6 +1626,163 @@
         loadMyBookings();
       } catch (err) { toast(err.message, true); }
     };
+
+    // Auth Modal Controls
+    let profileData = null;
+    let profileTab = "client";
+
+    window.openProfileModal = async (tab) => {
+      if (!appState.user) { openAuthModal("login"); return; }
+      profileTab = tab || (appState.user.role === "contractor" ? "contractor" : "client");
+      $("profileModal").classList.add("open");
+      $("profileBody").innerHTML = `<p style="color:var(--muted);">Loading your profile...</p>`;
+      try {
+        profileData = await api("/api/profile/me");
+        renderProfileModal();
+      } catch (err) {
+        $("profileBody").innerHTML = `<div class="msg-box err">${esc(err.message)}</div>`;
+      }
+    };
+
+    window.closeProfileModal = () => {
+      $("profileModal").classList.remove("open");
+    };
+
+    window.switchProfileTab = (tab) => {
+      profileTab = tab;
+      renderProfileModal();
+    };
+
+    window.saveSelfProfile = async (e) => {
+      e.preventDefault();
+      const name = ($("profName")?.value || "").trim();
+      const phone = ($("profPhone")?.value || "").trim();
+      const eqChecks = [...document.querySelectorAll('input[name="profEquip"]:checked')].map((el) => el.value);
+      const body = { name, phone };
+      if (profileTab === "contractor") body.equipment = eqChecks;
+      try {
+        profileData = await api("/api/profile/me", { method: "PATCH", body: JSON.stringify(body) });
+        appState.user = profileData.user;
+        syncAuthUI();
+        renderProfileModal();
+        toast("Profile updated!");
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+
+    function renderProfileModal() {
+      if (!profileData) return;
+      $("profTabClient").classList.toggle("active", profileTab === "client");
+      $("profTabContractor").classList.toggle("active", profileTab === "contractor");
+      const a = profileData.account || {};
+      const c = profileData.client_profile || {};
+      const p = profileData.contractor_profile || {};
+
+      if (profileTab === "client") {
+        $("profileBody").innerHTML = `
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px;">
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:12px;">
+              <div style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;">Credits</div>
+              <div style="font-size:20px;font-weight:800;color:var(--brand);">${money(c.wallet?.balance || 0)}</div>
+              <div style="font-size:11px;color:var(--muted);">Held: ${money(c.wallet?.held || 0)}</div>
+            </div>
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:12px;">
+              <div style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;">Bookings</div>
+              <div style="font-size:20px;font-weight:800;">${c.total_bookings || 0}</div>
+              <div style="font-size:11px;color:var(--muted);">${c.completed_bookings || 0} completed</div>
+            </div>
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:12px;">
+              <div style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;">Client Rating</div>
+              <div style="font-size:20px;font-weight:800;">&#9733; ${Number(c.rating || 5).toFixed(1)}</div>
+              <div style="font-size:11px;color:var(--muted);">${c.rating_count || 0} reviews</div>
+            </div>
+          </div>
+          <div style="background:#F8FAF8;border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:16px;font-size:12px;">
+            <div><strong>Email:</strong> ${esc(a.email)}</div>
+            <div><strong>Client UUID:</strong> <code>${esc(a.client_uuid || "—")}</code></div>
+            <div><strong>Membership:</strong> ${a.is_premium ? '<span class="badge badge-completed">GroundWorkr Plus</span>' : 'Standard Client'}</div>
+          </div>
+          <form onsubmit="saveSelfProfile(event)">
+            <div class="form-group">
+              <label class="form-label" for="profName">Full Name</label>
+              <input id="profName" type="text" value="${esc(a.name)}" required />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="profPhone">Phone Number</label>
+              <input id="profPhone" type="text" value="${esc(a.phone)}" placeholder="(555) 123-4567" />
+            </div>
+            <div style="display:flex;gap:10px;margin-top:14px;">
+              <button class="btn btn-primary btn-block" type="submit">Save Profile</button>
+              <button class="btn btn-outline" type="button" onclick="closeProfileModal();openCreditsTopup();">+ Add Credits</button>
+            </div>
+          </form>`;
+      } else {
+        const eqOwned = new Set(p.equipment || []);
+        const eqLabels = {
+          truck: "Truck (Junk Removal)", trailer: "Trailer", snow_blower: "Snow Blower", snow_shovel: "Snow Shovel",
+          plow: "Snow Plow", lawn_mower: "Lawn Mower", trimmer: "Trimmer / Edger", leaf_blower: "Leaf Blower",
+          chainsaw: "Chainsaw", dolly: "Dolly / Hand Truck", pressure_washer: "Pressure Washer", ladder: "Ladder (Gutters)"
+        };
+        const eqHtml = (p.available_equipment || Object.keys(eqLabels)).map((k) =>
+          `<label style="display:flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;cursor:pointer;background:#fff;">
+            <input type="checkbox" name="profEquip" value="${esc(k)}" ${eqOwned.has(k) ? "checked" : ""} style="width:auto;" />
+            <span>${esc(eqLabels[k] || k)}</span>
+          </label>`
+        ).join("");
+        const reviewsHtml = (p.reviews || []).length
+          ? p.reviews.map((r) => `<div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:12px;">
+              <strong>&#9733; ${r.stars}</strong> &middot; ${esc(r.service)} ${r.comment ? `<div style="color:var(--muted);margin-top:2px;">"${esc(r.comment)}"</div>` : ""}
+            </div>`).join("")
+          : `<div style="color:var(--muted);font-size:12px;">No client reviews yet.</div>`;
+
+        $("profileBody").innerHTML = `
+          ${p.contractor_paused ? `<div class="msg-box err" style="margin-top:0;margin-bottom:12px;">Contractor account paused: ${esc(p.contractor_pause_reason || "Pending admin review")}</div>` : ""}
+          ${p.vetting_status === "rejected" && p.vetting_rejection_reason ? `<div class="msg-box err" style="margin-top:0;margin-bottom:12px;">Application feedback: ${esc(p.vetting_rejection_reason)}</div>` : ""}
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px;">
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:12px;">
+              <div style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;">Total Payouts</div>
+              <div style="font-size:20px;font-weight:800;color:var(--brand);">${money(p.total_earned || 0)}</div>
+              <div style="font-size:11px;color:var(--muted);">Tips: ${money(p.total_tips || 0)}</div>
+            </div>
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:12px;">
+              <div style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;">Pro Rating</div>
+              <div style="font-size:20px;font-weight:800;">&#9733; ${Number(p.rating || 5).toFixed(1)}</div>
+              <div style="font-size:11px;color:var(--muted);">${p.rating_count || 0} reviews</div>
+            </div>
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:12px;">
+              <div style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;">Jobs &amp; Miles</div>
+              <div style="font-size:20px;font-weight:800;">${p.completed_jobs || 0}</div>
+              <div style="font-size:11px;color:var(--muted);">${Number(p.total_distance_km || 0).toFixed(1)} km logged</div>
+            </div>
+          </div>
+          <div style="background:#F8FAF8;border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:14px;font-size:12px;">
+            <div><strong>Contractor UUID:</strong> <code>${esc(p.contractor_uuid || "Assigned when you join as a contractor")}</code></div>
+            <div><strong>Vetting Status:</strong> <span class="badge badge-${p.vetting_status === "approved" ? "completed" : p.vetting_status === "rejected" ? "cancelled" : "assigned"}">${esc(String(p.vetting_status || "not_applied").replace("_", " "))}</span> ${p.is_insured ? '<span class="badge badge-completed">Insured</span>' : ""}</div>
+          </div>
+          <form onsubmit="saveSelfProfile(event)">
+            <div class="form-group" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div>
+                <label class="form-label" for="profName">Full Name</label>
+                <input id="profName" type="text" value="${esc(a.name)}" required />
+              </div>
+              <div>
+                <label class="form-label" for="profPhone">Phone</label>
+                <input id="profPhone" type="text" value="${esc(p.phone || a.phone)}" placeholder="(555) 123-4567" />
+              </div>
+            </div>
+            <div class="form-group">
+              <div class="form-label"><span>Your Equipment (Unlocks matching jobs)</span></div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">${eqHtml}</div>
+            </div>
+            <button class="btn btn-primary btn-block" type="submit">Save Contractor Profile</button>
+          </form>
+          <div style="margin-top:16px;">
+            <div class="form-label"><span>Recent Client Reviews</span></div>
+            ${reviewsHtml}
+          </div>`;
+      }
+    }
 
     // Auth Modal Controls
     window.openAuthModal = (mode = "register", defaultRole = "customer") => {

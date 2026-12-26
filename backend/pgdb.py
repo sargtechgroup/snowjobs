@@ -264,6 +264,37 @@ class Collection:
                     f"WHERE doc->>'{keys[0]}' IS NOT NULL")
 
 
+def _parse_pg_conn() -> dict[str, Any]:
+    """Read PostgreSQL connection settings from Azure App Service connection string or POSTGRES_* env vars."""
+    raw = (
+        os.environ.get("CUSTOMCONNSTR_AZURE_POSTGRESQL_CONNECTIONSTRING")
+        or os.environ.get("POSTGRESQLCONNSTR_AZURE_POSTGRESQL_CONNECTIONSTRING")
+        or os.environ.get("AZURE_POSTGRESQL_CONNECTIONSTRING")
+        or ""
+    ).strip()
+    if raw:
+        if raw.startswith(("postgres://", "postgresql://")):
+            return {"dsn": raw}
+        kv: dict[str, str] = {}
+        for part in raw.split(";"):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                kv[k.strip().lower()] = v.strip()
+        host = kv.get("server") or kv.get("host") or os.environ.get("POSTGRES_HOST", "")
+        port = int(kv.get("port") or os.environ.get("POSTGRES_PORT") or 5432)
+        database = kv.get("database") or kv.get("dbname") or os.environ.get("POSTGRES_DB", "")
+        user = kv.get("user id") or kv.get("userid") or kv.get("user") or kv.get("uid") or os.environ.get("POSTGRES_USER", "")
+        password = kv.get("password") or kv.get("pwd") or os.environ.get("POSTGRES_PASSWORD", "")
+        return {"host": host, "port": port, "database": database, "user": user, "password": password}
+    return {
+        "host": os.environ["POSTGRES_HOST"],
+        "port": int(os.environ.get("POSTGRES_PORT") or 5432),
+        "database": os.environ["POSTGRES_DB"],
+        "user": os.environ["POSTGRES_USER"],
+        "password": os.environ["POSTGRES_PASSWORD"],
+    }
+
+
 class Database:
     def __init__(self):
         self._pool: Optional[asyncpg.Pool] = None
@@ -275,14 +306,16 @@ class Database:
         if self._pool is None:
             async with self._lock:
                 if self._pool is None:
-                    host = os.environ["POSTGRES_HOST"]
+                    conn_cfg = _parse_pg_conn()
+                    host = str(conn_cfg.get("host") or conn_cfg.get("dsn") or "")
                     ssl_mode = (os.environ.get("POSTGRES_SSL") or "").strip().lower()
-                    if not ssl_mode and (host.endswith(".postgres.database.azure.com") or host.endswith(".neon.tech") or host.endswith(".supabase.co")):
+                    if not ssl_mode and (".postgres.database.azure.com" in host or ".neon.tech" in host or ".supabase.co" in host):
                         ssl_mode = "require"
                     kwargs: dict[str, Any] = {
-                        "host": host, "port": int(os.environ.get("POSTGRES_PORT") or 5432),
-                        "database": os.environ["POSTGRES_DB"], "user": os.environ["POSTGRES_USER"],
-                        "password": os.environ["POSTGRES_PASSWORD"], "min_size": 1, "max_size": 8, "command_timeout": 30,
+                        **conn_cfg,
+                        "min_size": 1,
+                        "max_size": 8,
+                        "command_timeout": 30,
                     }
                     if ssl_mode and ssl_mode != "disable":
                         kwargs["ssl"] = ssl_mode

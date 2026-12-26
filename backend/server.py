@@ -34,11 +34,16 @@ load_dotenv(ROOT_DIR / '.env')
 from storage import APP_NAME, get_object, put_object  # noqa: E402
 from emailer import EMAIL_FROM_NAME, send_email  # noqa: E402
 
+_HAS_AZURE_PG = bool(
+    os.environ.get("CUSTOMCONNSTR_AZURE_POSTGRESQL_CONNECTIONSTRING")
+    or os.environ.get("POSTGRESQLCONNSTR_AZURE_POSTGRESQL_CONNECTIONSTRING")
+    or os.environ.get("AZURE_POSTGRESQL_CONNECTIONSTRING")
+)
 if os.environ.get("USE_AZURE_SQL") == "true" and os.environ.get("AZURE_SQL_HOST") and os.environ.get("AZURE_SQL_PASSWORD"):
     from sqldb import Database
     client = db = Database()
-elif os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD"):
-    # The app's data lives in the owner's PostgreSQL database (see pgdb.py).
+elif _HAS_AZURE_PG or (os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD")):
+    # Production Azure PostgreSQL Flexible Server (auto-detected) or configured PostgreSQL (see pgdb.py).
     from pgdb import Database
     client = db = Database()
 else:  # until the SQL/PostgreSQL server accepts the app's connections, keep the built-in database
@@ -3424,7 +3429,7 @@ async def owner_dashboard(user=Depends(current_user)):
     require_owner(user)
     if os.environ.get("USE_AZURE_SQL") == "true" and os.environ.get("AZURE_SQL_HOST") and os.environ.get("AZURE_SQL_PASSWORD"):
         db_backend = "azure_sql"
-    elif os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD"):
+    elif _HAS_AZURE_PG or (os.environ.get("USE_POSTGRES") == "true" and os.environ.get("POSTGRES_PASSWORD")):
         db_backend = "postgres"
     else:
         db_backend = "mongodb"

@@ -1250,12 +1250,24 @@
 
     // Session & Client State
     async function checkSession() {
-      // Handle Google OAuth return (?session_id=...)
+      // Handle Google OAuth return (#session_id=g_... or ?session_id=g_...)
       const params = new URLSearchParams(window.location.search);
-      const returnedSession = params.get("session_id");
+      const hashMatch = (window.location.hash || "").match(/session_id=([^&]+)/);
+      const returnedSession = (hashMatch && decodeURIComponent(hashMatch[1])) || params.get("session_id");
       if (returnedSession) {
-        appState.token = returnedSession;
-        localStorage.setItem(CLIENT_TOKEN_KEY, returnedSession);
+        try {
+          const exchanged = await api("/api/auth/session", {
+            method: "POST",
+            body: JSON.stringify({ session_id: returnedSession }),
+          });
+          if (exchanged.session_token) {
+            appState.token = exchanged.session_token;
+            localStorage.setItem(CLIENT_TOKEN_KEY, exchanged.session_token);
+          }
+        } catch {
+          appState.token = returnedSession;
+          localStorage.setItem(CLIENT_TOKEN_KEY, returnedSession);
+        }
         params.delete("session_id");
       }
       const cardFlag = params.get("card");
@@ -1263,7 +1275,8 @@
         params.delete("card");
       }
       if (returnedSession || cardFlag) {
-        const cleanUrl = window.location.pathname + (params.toString() ? "?" + params.toString() : "") + window.location.hash;
+        const cleanHash = (window.location.hash || "").includes("session_id=") ? "" : window.location.hash;
+        const cleanUrl = window.location.pathname + (params.toString() ? "?" + params.toString() : "") + cleanHash;
         window.history.replaceState({}, "", cleanUrl);
       }
 

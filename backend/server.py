@@ -4224,6 +4224,16 @@ async def public_landing():
     return HTMLResponse("<h1>GroundWorkr</h1>")
 
 
+@app.get("/payment/success", include_in_schema=False)
+async def web_payment_success():
+    return RedirectResponse("/?card=saved#book", status_code=302)
+
+
+@app.get("/payment/cancel", include_in_schema=False)
+async def web_payment_cancel():
+    return RedirectResponse("/?card=cancelled#book", status_code=302)
+
+
 @app.get("/admin", include_in_schema=False)
 async def hidden_admin_decoy():
     # Admin console is intentionally not exposed at /admin

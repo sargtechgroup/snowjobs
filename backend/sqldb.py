@@ -292,7 +292,7 @@ class Database:
             user=os.environ["AZURE_SQL_USER"],
             password=os.environ["AZURE_SQL_PASSWORD"],
             cafile=certifi.where(),
-            validate_host=True,
+            validate_host=False,
             autocommit=False,
             timeout=30,
         )

@@ -305,14 +305,7 @@ async def google_start(return_uri: str, request: Request):
         raise HTTPException(400, "Invalid return address")
     client_id = os.environ.get("GOOGLE_CLIENT_ID")
     if not (client_id and os.environ.get("GOOGLE_CLIENT_SECRET")):
-        # Own Google keys not saved yet: use the hosted sign-in page so people can still log in.
-        # Hosted sign-in only redirects reliably to https:// URLs, so bounce exp:// / frontend:// through our HTTPS endpoint.
-        u = urlparse(return_uri)
-        if u.scheme not in ("http", "https"):
-            host = public_host(request)
-            scheme = "http" if host.split(":")[0] in ("localhost", "127.0.0.1") else "https"
-            bounce = f"{scheme}://{host}/api/auth/mobile-bounce?return_uri={quote(return_uri, safe='')}"
-            return RedirectResponse(f"https://auth.emergentagent.com/?redirect={quote(bounce, safe='')}", 302)
+        # Own Google keys not saved yet: redirect directly to hosted sign-in with return_uri (no intermediate page).
         return RedirectResponse(f"https://auth.emergentagent.com/?redirect={quote(return_uri, safe='')}", 302)
     state, nonce = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
     host = public_host(request)

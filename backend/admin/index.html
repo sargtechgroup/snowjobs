@@ -2030,14 +2030,17 @@
               <td>${z.auto ? '<span class="badge badge-gray">Global Storm</span>' : `<button class="btn btn-danger btn-sm" onclick="removeSurgeZone('${esc(z.id)}')">Remove</button>`}</td>
             </tr>`).join("") + `</tbody></table>`;
 
-        $("forecastTableWrap").innerHTML = `<table><thead><tr><th>Area (48h Snow Forecast)</th><th>Snowfall</th><th>Min Temp</th><th>Risk</th><th>Quick Surge</th></tr></thead><tbody>` +
-          (d.forecasts || []).map((f) => `<tr>
-            <td class="cell-main">${esc(f.name)}</td>
-            <td>${f.snow_cm_48h} cm (${f.snow_in_48h} in)</td>
-            <td>${f.min_temp_c != null ? f.min_temp_c + "°C" : "—"}</td>
-            <td>${f.surge_risk === "high" ? '<span class="badge badge-red">High</span>' : f.surge_risk === "moderate" ? '<span class="badge badge-yellow">Moderate</span>' : '<span class="badge badge-green">Low</span>'}</td>
-            <td><button class="btn btn-outline btn-sm" onclick="quickActivateZone('${esc(f.name)}', ${f.lat}, ${f.lng}, ${Math.max(1.25, f.recommended_multiplier)})">Activate ×${Math.max(1.25, f.recommended_multiplier)}</button></td>
-          </tr>`).join("") + `</tbody></table>`;
+        $("forecastTableWrap").innerHTML = !(d.forecasts || []).length
+          ? `<div class="empty">Scanned ${d.scanned_cities || 0} Canada &amp; USA cities — no active snowfall or storm warnings right now.</div>`
+          : `<div style="padding:10px 20px 0;font-size:12px;color:var(--muted);">Scanned ${d.scanned_cities || 0} Canada &amp; USA cities · showing only <strong>${d.forecasts.length}</strong> with snowfall or storm warnings.</div>` +
+            `<table><thead><tr><th>City (Canada / USA)</th><th>48h Snowfall</th><th>Storm Warning</th><th>Min Temp</th><th>Quick Surge</th></tr></thead><tbody>` +
+            (d.forecasts || []).map((f) => `<tr>
+              <td class="cell-main">${esc(f.name)}</td>
+              <td>${f.snow_cm_48h} cm (${f.snow_in_48h} in)</td>
+              <td>${f.storm_warning ? `<span class="badge badge-red">${esc(f.storm_label || "Storm Warning")}</span>` : '<span class="badge badge-yellow">Snowfall</span>'}</td>
+              <td>${f.min_temp_c != null ? f.min_temp_c + "°C" : "—"}</td>
+              <td><button class="btn btn-outline btn-sm" onclick="quickActivateZone('${esc(f.name)}', ${f.lat}, ${f.lng}, ${Math.max(1.25, f.recommended_multiplier)})">Activate ×${Math.max(1.25, f.recommended_multiplier)}</button></td>
+            </tr>`).join("") + `</tbody></table>`;
       } catch (err) { toast(err.message, true); }
     }
 

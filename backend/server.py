@@ -3436,20 +3436,106 @@ async def delete_surge_zone(zone_id: str, user=Depends(current_user)):
 
 
 FORECAST_HUBS = [
+    # Canada (all provinces & territories)
+    {"name": "Vancouver, BC", "lat": 49.2827, "lng": -123.1207},
+    {"name": "Victoria, BC", "lat": 48.4284, "lng": -123.3656},
+    {"name": "Kelowna, BC", "lat": 49.8880, "lng": -119.4960},
+    {"name": "Prince George, BC", "lat": 53.9171, "lng": -122.7497},
+    {"name": "Calgary, AB", "lat": 51.0447, "lng": -114.0719},
+    {"name": "Edmonton, AB", "lat": 53.5461, "lng": -113.4938},
+    {"name": "Red Deer, AB", "lat": 52.2681, "lng": -113.8112},
+    {"name": "Lethbridge, AB", "lat": 49.6956, "lng": -112.8451},
+    {"name": "Saskatoon, SK", "lat": 52.1332, "lng": -106.6700},
+    {"name": "Regina, SK", "lat": 50.4452, "lng": -104.6189},
+    {"name": "Winnipeg, MB", "lat": 49.8951, "lng": -97.1384},
+    {"name": "Brandon, MB", "lat": 49.8485, "lng": -99.9501},
     {"name": "Toronto, ON", "lat": 43.6532, "lng": -79.3832},
     {"name": "Ottawa, ON", "lat": 45.4215, "lng": -75.6972},
+    {"name": "Mississauga, ON", "lat": 43.5890, "lng": -79.6441},
+    {"name": "Hamilton, ON", "lat": 43.2557, "lng": -79.8711},
+    {"name": "London, ON", "lat": 42.9849, "lng": -81.2453},
+    {"name": "Kitchener, ON", "lat": 43.4516, "lng": -80.4925},
+    {"name": "Windsor, ON", "lat": 42.3149, "lng": -83.0364},
+    {"name": "Barrie, ON", "lat": 44.3894, "lng": -79.6903},
+    {"name": "Sudbury, ON", "lat": 46.4917, "lng": -80.9930},
+    {"name": "Thunder Bay, ON", "lat": 48.3809, "lng": -89.2477},
+    {"name": "Kingston, ON", "lat": 44.2312, "lng": -76.4860},
     {"name": "Montreal, QC", "lat": 45.5017, "lng": -73.5673},
-    {"name": "Calgary, AB", "lat": 51.0447, "lng": -114.0719},
-    {"name": "Winnipeg, MB", "lat": 49.8951, "lng": -97.1384},
-    {"name": "Edmonton, AB", "lat": 53.5461, "lng": -113.4938},
-    {"name": "Vancouver, BC", "lat": 49.2827, "lng": -123.1207},
+    {"name": "Quebec City, QC", "lat": 46.8139, "lng": -71.2080},
+    {"name": "Sherbrooke, QC", "lat": 45.4042, "lng": -71.8929},
+    {"name": "Gatineau, QC", "lat": 45.4765, "lng": -75.7013},
+    {"name": "Moncton, NB", "lat": 46.0878, "lng": -64.7782},
+    {"name": "Saint John, NB", "lat": 45.2733, "lng": -66.0633},
+    {"name": "Fredericton, NB", "lat": 45.9636, "lng": -66.6431},
+    {"name": "Halifax, NS", "lat": 44.6488, "lng": -63.5752},
+    {"name": "Sydney, NS", "lat": 46.1368, "lng": -60.1942},
+    {"name": "Charlottetown, PE", "lat": 46.2382, "lng": -63.1311},
+    {"name": "St. John's, NL", "lat": 47.5615, "lng": -52.7126},
+    {"name": "Whitehorse, YT", "lat": 60.7212, "lng": -135.0568},
+    {"name": "Yellowknife, NT", "lat": 62.4540, "lng": -114.3718},
+    {"name": "Iqaluit, NU", "lat": 63.7467, "lng": -68.5170},
+    # USA (all major snow-belt & metro hubs across states)
+    {"name": "Anchorage, AK", "lat": 61.2181, "lng": -149.9003},
+    {"name": "Seattle, WA", "lat": 47.6062, "lng": -122.3321},
+    {"name": "Spokane, WA", "lat": 47.6588, "lng": -117.4260},
+    {"name": "Portland, OR", "lat": 45.5152, "lng": -122.6784},
+    {"name": "Boise, ID", "lat": 43.6150, "lng": -116.2023},
+    {"name": "Billings, MT", "lat": 45.7833, "lng": -108.5007},
+    {"name": "Cheyenne, WY", "lat": 41.1400, "lng": -104.8202},
+    {"name": "Salt Lake City, UT", "lat": 40.7608, "lng": -111.8910},
+    {"name": "Denver, CO", "lat": 39.7392, "lng": -104.9903},
+    {"name": "Colorado Springs, CO", "lat": 38.8339, "lng": -104.8214},
+    {"name": "Albuquerque, NM", "lat": 35.0844, "lng": -106.6504},
+    {"name": "Phoenix, AZ", "lat": 33.4484, "lng": -112.0740},
+    {"name": "Las Vegas, NV", "lat": 36.1699, "lng": -115.1398},
+    {"name": "Reno, NV", "lat": 39.5296, "lng": -119.8138},
+    {"name": "Los Angeles, CA", "lat": 34.0522, "lng": -118.2437},
+    {"name": "San Francisco, CA", "lat": 37.7749, "lng": -122.4194},
+    {"name": "Fargo, ND", "lat": 46.8772, "lng": -96.7898},
+    {"name": "Sioux Falls, SD", "lat": 43.5446, "lng": -96.7311},
+    {"name": "Omaha, NE", "lat": 41.2565, "lng": -95.9345},
+    {"name": "Wichita, KS", "lat": 37.6872, "lng": -97.3301},
+    {"name": "Oklahoma City, OK", "lat": 35.4676, "lng": -97.5164},
+    {"name": "Dallas, TX", "lat": 32.7767, "lng": -96.7970},
+    {"name": "Houston, TX", "lat": 29.7604, "lng": -95.3698},
+    {"name": "Minneapolis, MN", "lat": 44.9778, "lng": -93.2650},
+    {"name": "Duluth, MN", "lat": 46.7867, "lng": -92.1005},
+    {"name": "Des Moines, IA", "lat": 41.5868, "lng": -93.6250},
+    {"name": "Kansas City, MO", "lat": 39.0997, "lng": -94.5786},
+    {"name": "St. Louis, MO", "lat": 38.6270, "lng": -90.1994},
+    {"name": "Milwaukee, WI", "lat": 43.0389, "lng": -87.9065},
+    {"name": "Green Bay, WI", "lat": 44.5133, "lng": -88.0133},
     {"name": "Chicago, IL", "lat": 41.8781, "lng": -87.6298},
+    {"name": "Detroit, MI", "lat": 42.3314, "lng": -83.0458},
+    {"name": "Grand Rapids, MI", "lat": 42.9634, "lng": -85.6681},
+    {"name": "Indianapolis, IN", "lat": 39.7684, "lng": -86.1581},
+    {"name": "Columbus, OH", "lat": 39.9612, "lng": -82.9988},
+    {"name": "Cleveland, OH", "lat": 41.4993, "lng": -81.6944},
+    {"name": "Louisville, KY", "lat": 38.2527, "lng": -85.7585},
+    {"name": "Nashville, TN", "lat": 36.1627, "lng": -86.7816},
+    {"name": "Atlanta, GA", "lat": 33.7490, "lng": -84.3880},
+    {"name": "Charlotte, NC", "lat": 35.2271, "lng": -80.8431},
+    {"name": "Richmond, VA", "lat": 37.5407, "lng": -77.4360},
+    {"name": "Washington, DC", "lat": 38.9072, "lng": -77.0369},
+    {"name": "Baltimore, MD", "lat": 39.2904, "lng": -76.6122},
+    {"name": "Philadelphia, PA", "lat": 39.9526, "lng": -75.1652},
+    {"name": "Pittsburgh, PA", "lat": 40.4406, "lng": -79.9959},
+    {"name": "New York, NY", "lat": 40.7128, "lng": -74.0060},
+    {"name": "Buffalo, NY", "lat": 42.8864, "lng": -78.8784},
+    {"name": "Syracuse, NY", "lat": 43.0481, "lng": -76.1474},
+    {"name": "Albany, NY", "lat": 42.6526, "lng": -73.7562},
+    {"name": "Boston, MA", "lat": 42.3601, "lng": -71.0589},
+    {"name": "Hartford, CT", "lat": 41.7658, "lng": -72.6734},
+    {"name": "Providence, RI", "lat": 41.8240, "lng": -71.4128},
+    {"name": "Burlington, VT", "lat": 44.4759, "lng": -73.2121},
+    {"name": "Manchester, NH", "lat": 42.9956, "lng": -71.4548},
+    {"name": "Portland, ME", "lat": 43.6591, "lng": -70.2568},
 ]
 
 
 @api.get("/owner/surge-forecast")
 async def owner_surge_forecast(user=Depends(current_user)):
-    """48-hour snowfall & demand surge forecast for the Admin Forecast Surge Map."""
+    """48-hour snowfall & storm warning scan across Canada & USA — returns ONLY cities with snowfall or a storm warning."""
     require_owner(user)
     points = list(FORECAST_HUBS)
     recent_jobs = await db.jobs.find(LIVE, {"_id": 0, "lat": 1, "lng": 1, "address": 1}).sort("created_at", -1).to_list(30)
@@ -3457,45 +3543,73 @@ async def owner_surge_forecast(user=Depends(current_user)):
         if j.get("lat") is None or j.get("lng") is None:
             continue
         lat, lng = float(j["lat"]), float(j["lng"])
-        if not any(_haversine_km(lat, lng, p["lat"], p["lng"]) < 35 for p in points):
+        if not any(_haversine_km(lat, lng, p["lat"], p["lng"]) < 25 for p in points):
             points.append({"name": (j.get("address") or "Active Job Area")[:40], "lat": lat, "lng": lng})
-        if len(points) >= 12:
-            break
 
     forecasts = []
-    async with httpx.AsyncClient(timeout=8) as c:
-        for p in points:
-            snow_cm = 0.0
-            min_temp = None
+    # Open-Meteo supports batch multi-coordinate queries (40 per request) for fast continent-wide scanning.
+    async with httpx.AsyncClient(timeout=15) as c:
+        for i in range(0, len(points), 40):
+            batch = points[i:i + 40]
             try:
                 r = await c.get(
                     "https://api.open-meteo.com/v1/forecast",
-                    params={"latitude": p["lat"], "longitude": p["lng"], "daily": "snowfall_sum,temperature_2m_min", "timezone": "auto", "forecast_days": 2},
+                    params={
+                        "latitude": ",".join(str(p["lat"]) for p in batch),
+                        "longitude": ",".join(str(p["lng"]) for p in batch),
+                        "daily": "snowfall_sum,temperature_2m_min,weather_code,wind_gusts_10m_max",
+                        "current": "weather_code,snowfall,wind_gusts_10m",
+                        "timezone": "auto",
+                        "forecast_days": 2,
+                    },
                 )
-                if r.status_code == 200:
-                    daily = r.json().get("daily") or {}
+                if r.status_code != 200:
+                    continue
+                payload = r.json()
+                items = payload if isinstance(payload, list) else [payload]
+                for p, item in zip(batch, items):
+                    daily = item.get("daily") or {}
+                    curr = item.get("current") or {}
                     snow_vals = daily.get("snowfall_sum") or [0]
                     temps = daily.get("temperature_2m_min") or []
-                    snow_cm = round2(sum(float(x or 0) for x in snow_vals))
-                    min_temp = min((float(x) for x in temps if x is not None), default=None)
-            except Exception:
-                pass
-            snow_in = round2(snow_cm / 2.54)
-            rec_mult = 2.0 if snow_in >= 8 else 1.5 if snow_in >= 4 else 1.25 if snow_in >= 2 else 1.0
-            forecasts.append({
-                "name": p["name"],
-                "lat": p["lat"],
-                "lng": p["lng"],
-                "snow_cm_48h": snow_cm,
-                "snow_in_48h": snow_in,
-                "min_temp_c": min_temp,
-                "recommended_multiplier": rec_mult,
-                "surge_risk": "high" if rec_mult >= 1.5 else "moderate" if rec_mult > 1.0 else "low",
-            })
+                    gusts = daily.get("wind_gusts_10m_max") or []
+                    codes = list(daily.get("weather_code") or []) + [curr.get("weather_code")]
 
+                    snow_cm = round2(sum(float(x or 0) for x in snow_vals))
+                    snow_in = round2(snow_cm / 2.54)
+                    min_temp = min((float(x) for x in temps if x is not None), default=None)
+                    max_gust = max([float(x or 0) for x in gusts] + [float(curr.get("wind_gusts_10m") or 0)], default=0.0)
+
+                    storm_label = next((STORM_WMO_CODES[cd] for cd in codes if cd in STORM_WMO_CODES), None)
+                    if not storm_label and max_gust >= 55 and snow_cm >= 2.0:
+                        storm_label = f"Blizzard gusts ({round(max_gust)} km/h)"
+                    has_storm = bool(storm_label)
+
+                    # Only include cities that actually have snowfall (>= 1 cm) OR a storm warning!
+                    if snow_cm < 1.0 and not has_storm:
+                        continue
+
+                    rec_mult = 2.0 if snow_in >= 8 else 1.5 if (snow_in >= 4 or has_storm) else 1.25
+                    forecasts.append({
+                        "name": p["name"],
+                        "lat": p["lat"],
+                        "lng": p["lng"],
+                        "snow_cm_48h": snow_cm,
+                        "snow_in_48h": snow_in,
+                        "min_temp_c": min_temp,
+                        "max_gust_kmh": round(max_gust, 1),
+                        "storm_warning": has_storm,
+                        "storm_label": storm_label,
+                        "recommended_multiplier": rec_mult,
+                        "surge_risk": "high" if (rec_mult >= 1.5 or has_storm) else "moderate",
+                    })
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("batch surge forecast failed: %s", exc)
+
+    forecasts.sort(key=lambda f: (0 if f["storm_warning"] else 1, -f["snow_cm_48h"]))
     zones = await list_surge_zones()
     open_jobs = await db.jobs.find({"status": "open", **LIVE}, {"_id": 0, "id": 1, "service_label": 1, "address": 1, "lat": 1, "lng": 1, "price": 1}).to_list(100)
-    return {"forecasts": forecasts, "zones": zones, "open_jobs": open_jobs}
+    return {"scanned_cities": len(points), "forecasts": forecasts, "zones": zones, "open_jobs": open_jobs}
 
 
 # ---------------------------------------------------------------- sample data (clearly labelled, removable by the owner)

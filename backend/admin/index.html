@@ -485,6 +485,9 @@
           <span>Jobs &amp; Disputes</span>
           <span id="navJobsCount" class="nav-count">0</span>
         </button>
+        <button class="nav-item" data-tab="pricing" type="button">
+          <span>Pricing &amp; Surge</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -696,6 +699,91 @@
           <div id="jobsWrap" class="table-wrap"></div>
         </div>
       </section>
+
+      <!-- PRICING & SURGE -->
+      <section id="tab-pricing" class="section-view">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Service Rates (Price per Sq Ft &amp; Minimums)</h2>
+              <div class="sub">Set the per-square-foot rate and minimum job price for each service. Contractors keep 70%, platform keeps 30%.</div>
+            </div>
+            <div class="toolbar">
+              <button id="savePricingBtn" class="btn btn-primary" type="button">Save Pricing &amp; Modifiers</button>
+            </div>
+          </div>
+          <div id="serviceRatesWrap" style="padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Condition &amp; Property Modifiers (%)</h2>
+              <div class="sub">Extra percentage surcharges added when clients select difficult site conditions (0% to 200%).</div>
+            </div>
+          </div>
+          <div id="conditionsWrap" style="padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Manual Storm Surge</h2>
+              <div class="sub" id="surgeStatusText">Checking surge status…</div>
+            </div>
+          </div>
+          <div style="padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;align-items:end;">
+            <div>
+              <label class="field-label" for="surgeMult">Multiplier (1.0 – 3.0×)</label>
+              <input id="surgeMult" type="number" step="0.05" min="1" max="3" value="1.5" />
+            </div>
+            <div>
+              <label class="field-label" for="surgeHours">Duration (hours, 1–72)</label>
+              <input id="surgeHours" type="number" step="1" min="1" max="72" value="24" />
+            </div>
+            <div>
+              <label class="field-label" for="surgeNote">Surge note (shown to clients)</label>
+              <input id="surgeNote" type="text" maxlength="120" placeholder="e.g. Heavy winter storm" />
+            </div>
+            <div class="actions-row">
+              <button id="surgeOnBtn" class="btn btn-primary" type="button">Activate Surge</button>
+              <button id="surgeOffBtn" class="btn btn-danger" type="button">Turn Surge OFF</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Automatic Snowfall Surge</h2>
+              <div class="sub">Automatically turn on snow surge pricing when local snowfall exceeds your threshold.</div>
+            </div>
+          </div>
+          <div style="padding:18px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;align-items:end;">
+            <div>
+              <label class="field-label" style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:6px;">
+                <input id="autoSurgeEnabled" type="checkbox" style="width:16px;height:16px;" />
+                <span>Enable Auto-Surge</span>
+              </label>
+            </div>
+            <div>
+              <label class="field-label" for="autoSurgeInches">Min snowfall (inches)</label>
+              <input id="autoSurgeInches" type="number" step="0.5" min="1" max="36" value="4" />
+            </div>
+            <div>
+              <label class="field-label" for="autoSurgeMult">Multiplier (1.1 – 3.0×)</label>
+              <input id="autoSurgeMult" type="number" step="0.05" min="1.05" max="3" value="1.5" />
+            </div>
+            <div>
+              <label class="field-label" for="autoSurgeHours">Duration (hours)</label>
+              <input id="autoSurgeHours" type="number" step="1" min="1" max="72" value="24" />
+            </div>
+            <div>
+              <button id="saveAutoSurgeBtn" class="btn btn-primary" type="button">Save Auto-Surge</button>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
   </div>
 
@@ -806,6 +894,7 @@
       users: ["Users", "Search customers and contractors, change roles, pause posting, or grant owner access."],
       contractors: ["Contractors", "Approve or reject contractor applications and review payout readiness."],
       jobs: ["Jobs & Disputes", "Assign open jobs to approved contractors and resolve customer disputes."],
+      pricing: ["Pricing & Surge", "Configure per-square-foot rates, minimums, condition modifiers, and storm surge pricing."],
     };
 
     document.querySelectorAll(".nav-item").forEach((btn) => {
@@ -894,6 +983,7 @@
       renderUsers();
       renderContractors();
       renderJobs();
+      renderPricing();
     }
 
     function renderOverview() {
@@ -1169,6 +1259,119 @@
         await loadDashboard();
       } catch (err) { toast(err.message, true); }
     };
+
+    function renderPricing() {
+      const p = state.data.pricing;
+      if (!p) {
+        $("serviceRatesWrap").innerHTML = `<div class="empty">Pricing unavailable while database is disconnected.</div>`;
+        $("conditionsWrap").innerHTML = "";
+        return;
+      }
+      const order = ["snow", "lawn", "yard"];
+      $("serviceRatesWrap").innerHTML = order.map((key) => {
+        const svc = (p.services && p.services[key]) || { label: key, rate: 0.05, minimum: 35 };
+        return `<div style="border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--surface);">
+          <div style="font-weight:700;font-size:15px;margin-bottom:10px;color:var(--brand);">${esc(svc.label || key)}</div>
+          <label class="field-label" for="rate-${key}">Price per sq ft ($)</label>
+          <input id="rate-${key}" type="number" step="0.005" min="0.001" max="10" value="${Number(svc.rate).toFixed(3)}" />
+          <label class="field-label" for="min-${key}" style="margin-top:10px;">Minimum job price ($)</label>
+          <input id="min-${key}" type="number" step="1" min="0" max="1000" value="${Number(svc.minimum).toFixed(2)}" />
+        </div>`;
+      }).join("");
+
+      const condEntries = Object.entries(p.conditions || {});
+      $("conditionsWrap").innerHTML = condEntries.length === 0
+        ? `<div class="empty">No condition modifiers configured.</div>`
+        : condEntries.map(([key, val]) => {
+            const pct = Math.round((Number(val.pct) || 0) * 100);
+            return `<div style="border:1px solid var(--border);border-radius:10px;padding:12px;background:var(--surface);">
+              <label class="field-label" for="cond-${esc(key)}">${esc(val.label || key)} (%)</label>
+              <input id="cond-${esc(key)}" data-cond-key="${esc(key)}" type="number" step="1" min="0" max="200" value="${pct}" />
+            </div>`;
+          }).join("");
+
+      if (p.surge && p.surge.multiplier > 1) {
+        $("surgeStatusText").innerHTML = `<strong style="color:var(--brand);">ACTIVE: ×${Number(p.surge.multiplier).toFixed(2)}</strong> until ${esc(fmtDate(p.surge.until))}${p.surge.note ? " — " + esc(p.surge.note) : ""}`;
+        $("surgeMult").value = Number(p.surge.multiplier).toFixed(2);
+        $("surgeNote").value = p.surge.note || "";
+      } else {
+        $("surgeStatusText").textContent = "Surge pricing is currently OFF.";
+      }
+
+      const as = state.data.auto_surge;
+      if (as) {
+        $("autoSurgeEnabled").checked = Boolean(as.enabled);
+        $("autoSurgeInches").value = as.min_inches ?? 4;
+        $("autoSurgeMult").value = as.multiplier ?? 1.5;
+        $("autoSurgeHours").value = as.hours ?? 24;
+      }
+    }
+
+    $("savePricingBtn").addEventListener("click", async () => {
+      try {
+        const services = {};
+        for (const key of ["snow", "lawn", "yard"]) {
+          const rate = parseFloat($("rate-" + key).value);
+          const minimum = parseFloat($("min-" + key).value);
+          if (!(rate > 0 && rate <= 10)) return toast(`${key}: rate must be between $0.001 and $10/sq ft`, true);
+          if (!(minimum >= 0 && minimum <= 1000)) return toast(`${key}: minimum must be between $0 and $1,000`, true);
+          services[key] = { rate, minimum };
+        }
+        const conditions = {};
+        document.querySelectorAll("[data-cond-key]").forEach((inp) => {
+          const pct = parseFloat(inp.value);
+          if (Number.isNaN(pct) || pct < 0 || pct > 200) throw new Error("Condition modifiers must be between 0% and 200%");
+          conditions[inp.dataset.condKey] = pct / 100;
+        });
+        await apiFetch("/api/owner/pricing", {
+          method: "PUT",
+          body: JSON.stringify({ services, conditions }),
+        });
+        toast("Pricing & modifiers saved");
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    });
+
+    $("surgeOnBtn").addEventListener("click", async () => {
+      try {
+        const multiplier = parseFloat($("surgeMult").value);
+        const hours = parseInt($("surgeHours").value, 10) || 24;
+        const note = $("surgeNote").value.trim();
+        if (!(multiplier > 1 && multiplier <= 3)) return toast("Multiplier must be between 1.05 and 3.0", true);
+        await apiFetch("/api/owner/surge", {
+          method: "POST",
+          body: JSON.stringify({ multiplier, hours, note }),
+        });
+        toast(`Storm surge activated (×${multiplier.toFixed(2)})`);
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    });
+
+    $("surgeOffBtn").addEventListener("click", async () => {
+      try {
+        await apiFetch("/api/owner/surge", {
+          method: "POST",
+          body: JSON.stringify({ multiplier: 1, hours: 1, note: "" }),
+        });
+        toast("Storm surge turned OFF");
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    });
+
+    $("saveAutoSurgeBtn").addEventListener("click", async () => {
+      try {
+        const enabled = $("autoSurgeEnabled").checked;
+        const min_inches = parseFloat($("autoSurgeInches").value);
+        const multiplier = parseFloat($("autoSurgeMult").value);
+        const hours = parseInt($("autoSurgeHours").value, 10);
+        await apiFetch("/api/owner/auto-surge", {
+          method: "POST",
+          body: JSON.stringify({ enabled, min_inches, multiplier, hours }),
+        });
+        toast(enabled ? "Auto-surge enabled" : "Auto-surge disabled");
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    });
 
     // Boot
     if (state.token) {

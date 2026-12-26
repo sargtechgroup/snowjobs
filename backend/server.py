@@ -2639,9 +2639,19 @@ async def owner_patch_job(job_id: str, body: OwnerJobPatchIn, user=Depends(curre
         cur_share = float(changes.get("contractor_share", cur_share))
 
     if body.price is not None and body.discount_amount is None:
-        changes["price"] = round2(body.price)
-        changes["platform_fee"] = round2(max(0.0, changes["price"] - cur_share))
-        summary_parts.append(f"Price set to ${changes['price']:.2f}")
+        new_p = round2(body.price)
+        drop = round2(cur_price - new_p)
+        changes["price"] = new_p
+        changes["platform_fee"] = round2(max(0.0, new_p - cur_share))
+        if drop > 0 and job.get("payment_intents"):
+            try:
+                await refund(job, amount_cents=cents(drop))
+                changes["refund_status"] = "refunded" if new_p == 0 else "partial_refund"
+                changes["refunded_amount"] = round2(float(job.get("refunded_amount") or 0) + drop)
+            except stripe.StripeError as e:
+                logger.error("admin price-drop refund for job %s failed: %s", job_id, e)
+                changes["refund_status"] = "failed"
+        summary_parts.append(f"Price changed from ${cur_price:.2f} to ${new_p:.2f}")
 
     if body.contractor_share is not None:
         changes["contractor_share"] = round2(body.contractor_share)

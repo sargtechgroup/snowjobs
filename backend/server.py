@@ -1683,6 +1683,62 @@ class JobIn(EstimateIn):
     address: str = Field(min_length=3, max_length=200)
     notes: str = Field("", max_length=1000)
     scheduled_for: str = Field("", max_length=60)
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+@api.get("/address/autocomplete")
+async def address_autocomplete(q: str = ""):
+    """Live Canada & USA street address autocomplete (OpenStreetMap Nominatim + Photon fallback)."""
+    query = q.strip()
+    if len(query) < 3:
+        return {"suggestions": []}
+    suggestions = []
+    try:
+        async with httpx.AsyncClient(timeout=6) as c:
+            r = await c.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": query,
+                    "format": "json",
+                    "addressdetails": 1,
+                    "countrycodes": "ca,us",
+                    "limit": 6,
+                },
+                headers={"User-Agent": "GroundWorkr/1.0 (https://groundworkr.com)"},
+            )
+            if r.status_code == 200:
+                for item in (r.json() or [])[:6]:
+                    addr = item.get("address") or {}
+                    street_num = addr.get("house_number") or ""
+                    road = addr.get("road") or addr.get("pedestrian") or addr.get("residential") or ""
+                    city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("municipality") or ""
+                    state = addr.get("state") or addr.get("province") or ""
+                    postcode = addr.get("postcode") or ""
+                    country = addr.get("country_code", "").upper()
+                    parts = []
+                    line1 = " ".join(p for p in (street_num, road) if p).strip()
+                    if line1:
+                        parts.append(line1)
+                    if city:
+                        parts.append(city)
+                    if state:
+                        parts.append(state)
+                    if postcode:
+                        parts.append(postcode)
+                    if country:
+                        parts.append(country)
+                    label = ", ".join(parts) if parts else item.get("display_name", "")
+                    if label:
+                        suggestions.append({
+                            "label": label,
+                            "display_name": item.get("display_name") or label,
+                            "lat": float(item["lat"]),
+                            "lng": float(item["lon"]),
+                        })
+    except Exception as exc:
+        logger.warning("address_autocomplete error: %s", exc)
+    return {"suggestions": suggestions}
 
 
 LIVE = {"is_deleted": {"$ne": True}}
@@ -1738,7 +1794,7 @@ async def create_job(body: JobIn, user=Depends(current_user)):
     await card_for(user)  # a card must be on file: it is charged when a contractor accepts
     pricing = await get_pricing()
     services = pricing["services"]
-    pos = await geocode(body.address)
+    pos = (body.lat, body.lng) if (body.lat is not None and body.lng is not None) else await geocode(body.address)
     zone = await _zone_surge_for_pos(pos[0], pos[1]) if pos else None
     est = await with_loyalty(
         estimate(pricing, body.service, body.sqft, body.conditions, zone_surge=(zone["multiplier"] if zone else None)),

@@ -332,6 +332,44 @@
       padding-top: 14px;
       margin-top: 14px;
     }
+    .addr-wrap { position: relative; }
+    .addr-dropdown {
+      position: absolute;
+      top: calc(100% + 4px);
+      left: 0;
+      right: 0;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 14px 32px rgba(16, 24, 18, 0.14);
+      z-index: 60;
+      max-height: 230px;
+      overflow-y: auto;
+      display: none;
+    }
+    .addr-dropdown.open { display: block; }
+    .addr-option {
+      display: block;
+      width: 100%;
+      text-align: left;
+      padding: 10px 13px;
+      border: none;
+      border-bottom: 1px solid #F0F2EF;
+      background: transparent;
+      font-family: inherit;
+      font-size: 13px;
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .addr-option:last-child { border-bottom: none; }
+    .addr-option:hover { background: var(--brand-soft); color: var(--brand-dark); }
+    .addr-verified {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--success);
+      text-transform: none;
+      letter-spacing: 0;
+    }
     .card-banner {
       display: flex;
       align-items: center;
@@ -758,9 +796,13 @@
           <div class="booking-extra">
             <div id="cardStatusBanner" class="card-banner" style="display:none;"></div>
 
-            <div class="form-group">
-              <label class="form-label" for="bookAddress"><span>Service Address</span></label>
-              <input id="bookAddress" type="text" placeholder="123 Maple St, City, State/Province" />
+            <div class="form-group addr-wrap">
+              <label class="form-label" for="bookAddress">
+                <span>Service Address</span>
+                <span id="addrVerifiedTag" class="addr-verified" style="display:none;">&#10003; Verified</span>
+              </label>
+              <input id="bookAddress" type="text" placeholder="Start typing your street address..." autocomplete="off" />
+              <div id="addrDropdown" class="addr-dropdown"></div>
             </div>
 
             <div class="form-group" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
@@ -1144,6 +1186,7 @@
       pricing: null,
       selectedConditions: new Set(),
       lastEstimate: null,
+      selectedAddressCoords: null,
       authMode: "register",
       resetSent: false,
       pendingBookAfterAuth: false,
@@ -1248,6 +1291,49 @@
     $("sqftInput").addEventListener("input", () => {
       clearTimeout(estTimer);
       estTimer = setTimeout(refreshEstimate, 220);
+    });
+
+    // Live Canada & USA Address Autocomplete
+    let addrTimer = null;
+    $("bookAddress").addEventListener("input", () => {
+      appState.selectedAddressCoords = null;
+      $("addrVerifiedTag").style.display = "none";
+      const q = $("bookAddress").value.trim();
+      if (q.length < 3) {
+        $("addrDropdown").classList.remove("open");
+        $("addrDropdown").innerHTML = "";
+        return;
+      }
+      clearTimeout(addrTimer);
+      addrTimer = setTimeout(async () => {
+        try {
+          const res = await api(`/api/address/autocomplete?q=${encodeURIComponent(q)}`);
+          const list = res.suggestions || [];
+          if (!list.length) {
+            $("addrDropdown").classList.remove("open");
+            return;
+          }
+          $("addrDropdown").innerHTML = list.map((item, idx) =>
+            `<button type="button" class="addr-option" data-idx="${idx}">${esc(item.label)}</button>`
+          ).join("");
+          $("addrDropdown").querySelectorAll(".addr-option").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const chosen = list[Number(btn.dataset.idx)];
+              if (!chosen) return;
+              $("bookAddress").value = chosen.label;
+              appState.selectedAddressCoords = { lat: chosen.lat, lng: chosen.lng };
+              $("addrVerifiedTag").style.display = "inline";
+              $("addrDropdown").classList.remove("open");
+            });
+          });
+          $("addrDropdown").classList.add("open");
+        } catch {
+          $("addrDropdown").classList.remove("open");
+        }
+      }, 280);
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest(".addr-wrap")) $("addrDropdown").classList.remove("open");
     });
 
     // Session & Client State
@@ -1407,7 +1493,7 @@
       if (appState.user.role !== "customer") {
         // Switch role to customer if needed
         try {
-          await api("/api/auth/role", { method: "POST", body: JSON.stringify({ role: "customer" }) });
+          await api("/api/users/role", { method: "POST", body: JSON.stringify({ role: "customer" }) });
           appState.user.role = "customer";
         } catch (err) {
           msg.className = "msg-box err";
@@ -1438,6 +1524,8 @@
             sqft: Math.max(50, Math.min(200000, parseInt($("sqftInput").value, 10) || 1200)),
             conditions: [...appState.selectedConditions],
             address,
+            lat: appState.selectedAddressCoords?.lat ?? null,
+            lng: appState.selectedAddressCoords?.lng ?? null,
             scheduled_for: $("bookSchedule").value.trim(),
             notes: $("bookNotes").value.trim(),
           }),

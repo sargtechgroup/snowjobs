@@ -117,6 +117,14 @@ async def brand_logo():
     return FileResponse(logo_file, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.get("/bg-groundworkr.jpg", include_in_schema=False)
+async def brand_background():
+    bg_file = ROOT_DIR / "admin" / "bg-groundworkr.jpg"
+    if not bg_file.is_file():
+        raise HTTPException(404, "Background not found")
+    return FileResponse(bg_file, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
 MONEY_SPLIT = ("contractor_share", "platform_fee")
 
 

@@ -3318,12 +3318,28 @@ async def remove_samples(user=Depends(current_user)):
 
 
 class AdminAuthIn(BaseModel):
+    email: Optional[str] = None
     password: Optional[str] = None
     token: Optional[str] = None
 
 
 @api.post("/owner/auth")
-async def owner_auth(body: AdminAuthIn):
+async def owner_auth(body: AdminAuthIn, request: Request, response: Response):
+    # Individual office worker login (Email + Password, requires is_owner=True)
+    if body.email and body.password is not None:
+        ip = _client_ip(request)
+        _check_ip_rate_limit(ip)
+        email = body.email.strip().lower()
+        user = await db.users.find_one({"email": email}, {"_id": 0})
+        stored_hash = (user or {}).get("password_hash") or _DUMMY_PASSWORD_HASH
+        ok = await run_in_threadpool(_verify_password_sync, body.password, stored_hash)
+        if not user or not user.get("password_hash") or not ok:
+            _record_ip_failure(ip)
+            raise HTTPException(401, "Invalid worker email or password")
+        if not user.get("is_owner"):
+            raise HTTPException(403, "This account does not have Admin / Office Worker access")
+        sess = await _issue_session(user["user_id"], request, response)
+        return {"token": sess["session_token"], "user": sess["user"]}
     if body.password is not None:
         secret = _admin_secret()
         if not secret:
@@ -3335,7 +3351,7 @@ async def owner_auth(body: AdminAuthIn):
         user = await user_from_auth(f"Bearer {body.token}")
         require_owner(user)
         return {"token": body.token, "user": public_user(user)}
-    raise HTTPException(400, "Provide password or session token")
+    raise HTTPException(400, "Provide worker email + password, admin password, or session token")
 
 
 @api.get("/owner/dashboard")

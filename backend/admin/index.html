@@ -448,13 +448,20 @@
       <p class="sub">Manage payments, payouts, users, contractors, and jobs.</p>
 
       <div class="auth-tabs">
-        <button class="auth-tab active" data-auth-mode="password" type="button">Admin Password</button>
-        <button class="auth-tab" data-auth-mode="token" type="button">Session Token</button>
+        <button class="auth-tab active" data-auth-mode="worker" type="button">Worker Login</button>
+        <button class="auth-tab" data-auth-mode="password" type="button">Admin Password</button>
+        <button class="auth-tab" data-auth-mode="token" type="button">Token</button>
       </div>
 
       <form id="loginForm">
-        <div id="passwordField">
-          <label class="field-label" for="adminPassword">Admin Password (from backend/.env)</label>
+        <div id="workerField">
+          <label class="field-label" for="workerEmail">Worker Email</label>
+          <input id="workerEmail" type="email" placeholder="worker@yardhero.com" autocomplete="username" />
+          <label class="field-label" for="workerPassword" style="margin-top:10px;">Password</label>
+          <input id="workerPassword" type="password" placeholder="Enter your password" autocomplete="current-password" />
+        </div>
+        <div id="passwordField" style="display:none;">
+          <label class="field-label" for="adminPassword">Master Admin Password</label>
           <input id="adminPassword" type="password" placeholder="Enter ADMIN_PASSWORD" autocomplete="current-password" />
         </div>
         <div id="tokenField" style="display:none;">
@@ -956,7 +963,7 @@
     const TOKEN_KEY = "yh_admin_token";
     let state = {
       token: localStorage.getItem(TOKEN_KEY) || "",
-      authMode: "password",
+      authMode: "worker",
       tab: "overview",
       contractorFilter: "all",
       data: null,
@@ -1013,6 +1020,7 @@
       btn.addEventListener("click", () => {
         state.authMode = btn.dataset.authMode;
         document.querySelectorAll(".auth-tab").forEach((b) => b.classList.toggle("active", b === btn));
+        $("workerField").style.display = state.authMode === "worker" ? "block" : "none";
         $("passwordField").style.display = state.authMode === "password" ? "block" : "none";
         $("tokenField").style.display = state.authMode === "token" ? "block" : "none";
         $("loginError").style.display = "none";
@@ -1024,9 +1032,11 @@
       $("loginError").style.display = "none";
       $("loginBtn").disabled = true;
       try {
-        const body = state.authMode === "password"
-          ? { password: $("adminPassword").value }
-          : { token: $("sessionToken").value.trim() };
+        const body = state.authMode === "worker"
+          ? { email: $("workerEmail").value.trim(), password: $("workerPassword").value }
+          : state.authMode === "password"
+            ? { password: $("adminPassword").value }
+            : { token: $("sessionToken").value.trim() };
         const res = await apiFetch("/api/owner/auth", { method: "POST", body: JSON.stringify(body) });
         state.token = res.token;
         localStorage.setItem(TOKEN_KEY, state.token);

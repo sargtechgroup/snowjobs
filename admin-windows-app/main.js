@@ -1,0 +1,142 @@
+const { app, BrowserWindow, Menu, shell, dialog } = require("electron");
+const path = require("path");
+const fs = require("fs");
+
+const DEFAULT_URL = "https://snowjobs-e0370c84-fyd6gwe4d7apaehq.westus3-01.azurewebsites.net";
+const CONFIG_FILE = path.join(app.getPath("userData"), "yardhero-admin-config.json");
+
+function readConfig() {
+  try {
+    return JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"));
+  } catch {
+    return { serverUrl: DEFAULT_URL };
+  }
+}
+
+function saveConfig(cfg) {
+  try {
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2), "utf8");
+  } catch {}
+}
+
+let mainWindow = null;
+
+function createWindow() {
+  const cfg = readConfig();
+  const serverUrl = process.env.YARDHERO_ADMIN_URL || cfg.serverUrl || DEFAULT_URL;
+
+  const iconCandidate = path.join(__dirname, "..", "frontend", "assets", "images", "icon.png");
+  mainWindow = new BrowserWindow({
+    title: "YardHero Admin — Operations Console",
+    width: 1380,
+    height: 880,
+    minWidth: 960,
+    minHeight: 640,
+    backgroundColor: "#F7F7F5",
+    icon: fs.existsSync(iconCandidate) ? iconCandidate : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: "deny" };
+  });
+
+  mainWindow.webContents.on("did-fail-load", (_e, code, desc) => {
+    if (code === -3) return; // aborted navigation
+    const html = `<!doctype html><html><body style="font-family:Segoe UI,sans-serif;background:#F7F7F5;color:#111;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+      <div style="background:#fff;padding:32px;border-radius:14px;border:1px solid #ddd;max-width:420px;text-align:center">
+        <h2 style="color:#2F5233;margin-top:0">Cannot reach YardHero Server</h2>
+        <p style="color:#555;font-size:14px">${desc} (${code})</p>
+        <p style="color:#777;font-size:12px">${serverUrl}</p>
+        <button onclick="location.href='${serverUrl}'" style="background:#2F5233;color:#fff;border:none;padding:10px 20px;border-radius:8px;font-weight:700;cursor:pointer">Retry Connection</button>
+      </div></body></html>`;
+    mainWindow.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+  });
+
+  mainWindow.loadURL(serverUrl);
+
+  const menu = Menu.buildFromTemplate([
+    {
+      label: "YardHero Admin",
+      submenu: [
+        { label: "Reload Console", accelerator: "CmdOrCtrl+R", click: () => mainWindow.reload() },
+        {
+          label: "Sign Out Worker",
+          click: async () => {
+            await mainWindow.webContents.executeJavaScript('localStorage.removeItem("yh_admin_token"); location.reload();');
+          },
+        },
+        { type: "separator" },
+        {
+          label: "Reset to Live Azure Server",
+          click: () => {
+            saveConfig({ serverUrl: DEFAULT_URL });
+            mainWindow.loadURL(DEFAULT_URL);
+          },
+        },
+        {
+          label: "Open in Web Browser",
+          click: () => shell.openExternal(serverUrl),
+        },
+        { type: "separator" },
+        { role: "quit", label: "Exit YardHero Admin" },
+      ],
+    },
+    {
+      label: "Edit",
+      submenu: [
+        { role: "undo" },
+        { role: "redo" },
+        { type: "separator" },
+        { role: "cut" },
+        { role: "copy" },
+        { role: "paste" },
+        { role: "selectAll" },
+      ],
+    },
+    {
+      label: "View",
+      submenu: [
+        { role: "resetZoom" },
+        { role: "zoomIn" },
+        { role: "zoomOut" },
+        { type: "separator" },
+        { role: "togglefullscreen" },
+      ],
+    },
+    {
+      label: "Help",
+      submenu: [
+        {
+          label: "About YardHero Admin",
+          click: () => {
+            dialog.showMessageBox(mainWindow, {
+              type: "info",
+              title: "YardHero Admin",
+              message: "YardHero Operations & Admin Desktop App",
+              detail: `Connected server:\n${serverUrl}\n\nOperated by SargTech Group`,
+            });
+          },
+        },
+      ],
+    },
+  ]);
+  Menu.setApplicationMenu(menu);
+}
+
+app.whenReady().then(() => {
+  createWindow();
+  app.on("activate", () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});

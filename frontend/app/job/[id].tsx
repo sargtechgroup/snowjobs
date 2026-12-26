@@ -579,12 +579,16 @@ export default function JobDetail() {
             <Stars value={job.rating.stars} size={24} testID="job-rating-stars" />
             {job.rating.comment ? <Text style={styles.body}>“{job.rating.comment}”</Text> : null}
             {job.dispute ? (
-              isAssigned ? <Text style={styles.body} testID="dispute-status">{DISPUTE[job.dispute.status]}</Text> : null
-            ) : isAssigned ? (
+              <Text style={styles.body} testID="dispute-status">{DISPUTE[job.dispute.status]}</Text>
+            ) : isAssigned || isCustomer ? (
               <>
-                <Text style={styles.body}>Think this rating is unfair? Tell the office why and they&apos;ll review it.</Text>
+                <Text style={styles.body}>
+                  {isCustomer
+                    ? "Had an issue with the completed work? Open a job dispute for the office to review."
+                    : "Think this rating is unfair? Tell the office why and they'll review it."}
+                </Text>
                 <TextInput testID="dispute-reason-input" value={reason} onChangeText={setReason} multiline placeholder="What happened?" placeholderTextColor={colors.muted} style={[styles.field, styles.multi]} maxLength={1000} />
-                <Button testID="dispute-submit-button" title="Dispute this rating" variant="ghost" loading={busy === "dispute"} disabled={reason.trim().length < 10} onPress={() => run("dispute", post("dispute", { reason }), "Dispute sent to the office")} />
+                <Button testID="dispute-submit-button" title={isCustomer ? "Dispute this job" : "Dispute this rating"} variant="ghost" loading={busy === "dispute"} disabled={reason.trim().length < 10} onPress={() => run("dispute", post("dispute", { reason }), "Dispute sent to the office")} />
               </>
             ) : null}
           </View>
@@ -593,10 +597,19 @@ export default function JobDetail() {
         {done && !job.rating && isCustomer ? (
           <View style={styles.card} testID="rate-job-card">
             <Text style={styles.title}>Rate the work</Text>
-            <Text style={styles.body}>Compare the before and after photos, then rate {job.contractor_name ?? "your contractor"}.</Text>
+            <Text style={styles.body}>Compare the before and after photos, assign a star rating with a comment, or open a dispute if there was an issue.</Text>
             <Stars value={stars} onChange={setStars} size={34} testID="rate-star" />
-            <TextInput testID="rate-comment-input" value={comment} onChangeText={setComment} multiline placeholder="Anything to add? (optional)" placeholderTextColor={colors.muted} style={[styles.field, styles.multi]} maxLength={500} />
+            <TextInput testID="rate-comment-input" value={comment} onChangeText={setComment} multiline placeholder="Leave a comment about the work… (optional)" placeholderTextColor={colors.muted} style={[styles.field, styles.multi]} maxLength={500} />
             <Button testID="rate-submit-button" title="Submit rating" loading={busy === "rate"} onPress={() => run("rate", post("rate", { stars, comment }), "Thanks for rating!")} />
+            {job.dispute ? (
+              <Text style={[styles.body, { color: colors.error, fontFamily: font.semibold }]} testID="dispute-status">{DISPUTE[job.dispute.status]}</Text>
+            ) : (
+              <View style={{ gap: space.sm, marginTop: space.sm, paddingTop: space.sm, borderTopWidth: 1, borderTopColor: colors.border }}>
+                <Text style={styles.body}>Not satisfied with the job? Open a dispute:</Text>
+                <TextInput testID="client-dispute-input" value={reason} onChangeText={setReason} multiline placeholder="Describe the problem (at least 10 characters)…" placeholderTextColor={colors.muted} style={[styles.field, styles.multi]} maxLength={1000} />
+                <Button testID="client-dispute-button" title="Dispute job" icon="alert-circle-outline" variant="ghost" loading={busy === "dispute"} disabled={reason.trim().length < 10} onPress={() => run("dispute", post("dispute", { reason }), "Dispute sent to the office")} />
+              </View>
+            )}
           </View>
         ) : null}
 

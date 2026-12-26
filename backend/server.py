@@ -1912,10 +1912,32 @@ async def rate_client(job_id: str, body: RatingIn, user=Depends(current_user)):
 
 @api.post("/jobs/{job_id}/dispute")
 async def dispute_rating(job_id: str, body: DisputeIn, user=Depends(current_user)):
+    """Open a job dispute — allowed for the client, assigned contractor, or admin."""
     job = await get_job(job_id)
-    assigned(job, user)
-    return await transition(job_id, {"rating": {"$exists": True}, "dispute": {"$exists": False}}, {
-        "dispute": {"reason": body.reason.strip(), "status": "open", "at": now().isoformat()}})
+    is_client = job["customer_id"] == user["id"]
+    is_pro = job.get("contractor_id") == user["id"]
+    is_admin = bool(user.get("is_owner"))
+    if not (is_client or is_pro or is_admin):
+        raise HTTPException(404, "Job not found")
+    if (job.get("dispute") or {}).get("status") == "open":
+        raise HTTPException(409, "A dispute is already open on this job")
+    role = "admin" if is_admin else ("client" if is_client else "contractor")
+    dispute_doc = {
+        "reason": body.reason.strip(),
+        "status": "open",
+        "opened_by": user["id"],
+        "opened_by_name": user.get("name") or role.title(),
+        "opened_by_role": role,
+        "at": now().isoformat(),
+    }
+    return await transition(
+        job_id,
+        {},
+        {"dispute": dispute_doc},
+        log_action="dispute_opened",
+        log_detail=f"Dispute opened by {role}: {body.reason.strip()[:120]}",
+        actor=user,
+    )
 
 
 @api.post("/jobs/{job_id}/cancel")
@@ -2944,7 +2966,10 @@ async def owner_overview(user=Depends(current_user)):
                      "comments": await db.client_ratings.find({"customer_id": c["user_id"]}, {"_id": 0, "stars": 1, "comment": 1, "contractor_name": 1})
                      .sort("at", -1).to_list(3)}
                     for c in await db.users.find({"$or": [{"client_rating_count": {"$gt": 0}}, {"posting_paused": True}]}, {"_id": 0}).sort("client_rating", 1).to_list(200)],
-        "disputes": [j for j in jobs if (j.get("dispute") or {}).get("status") == "open"],
+        "disputes": sorted(
+            [j for j in jobs if j.get("dispute")],
+            key=lambda j: (0 if (j.get("dispute") or {}).get("status") == "open" else 1, -(len(str(j.get("updated_at") or "")))),
+        ),
         "pricing": await get_pricing(),
         "auto_surge": await auto_surge_settings(),
         "rewards": await rewards_report(),
@@ -3051,10 +3076,22 @@ class DisputeDecisionIn(BaseModel):
 @api.post("/owner/disputes/{job_id}/decision")
 async def decide_dispute(job_id: str, body: DisputeDecisionIn, user=Depends(current_user)):
     require_owner(user)
-    job = await transition(job_id, {"dispute.status": "open"}, {
-        "dispute.status": "upheld" if body.uphold else "rejected", "dispute.decided_at": now().isoformat(),
-        "dispute.decided_by": user["id"]})
-    await refresh_rating(job["contractor_id"])
+    decision = "upheld" if body.uphold else "rejected"
+    job = await transition(
+        job_id,
+        {"dispute.status": "open"},
+        {
+            "dispute.status": decision,
+            "dispute.decided_at": now().isoformat(),
+            "dispute.decided_by": user["id"],
+            "dispute.decided_by_name": user.get("name") or "Admin",
+        },
+        log_action=f"dispute_{decision}",
+        log_detail=f"Office marked dispute as {decision}",
+        actor=user,
+    )
+    if job.get("contractor_id"):
+        await refresh_rating(job["contractor_id"])
     return job
 
 
@@ -3217,7 +3254,10 @@ async def owner_dashboard(user=Depends(current_user)):
         "payments": payments,
         "cashouts": cashouts,
         "jobs": jobs,
-        "disputes": [j for j in jobs if (j.get("dispute") or {}).get("status") == "open"],
+        "disputes": sorted(
+            [j for j in jobs if j.get("dispute")],
+            key=lambda j: (0 if (j.get("dispute") or {}).get("status") == "open" else 1, -(len(str(j.get("updated_at") or "")))),
+        ),
         "pricing": pricing,
         "auto_surge": auto_surge,
         "contractor_share": CONTRACTOR_SHARE,

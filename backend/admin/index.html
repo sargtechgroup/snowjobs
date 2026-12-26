@@ -690,8 +690,8 @@
         <div class="card">
           <div class="card-header">
             <div>
-              <h2>Open Disputes</h2>
-              <div class="sub">Uphold a dispute to remove a disputed rating from the contractor's score.</div>
+              <h2>Job Disputes</h2>
+              <div class="sub">All client, contractor, and admin-opened job disputes. Uphold or reject open disputes, or inspect any Job Profile.</div>
             </div>
           </div>
           <div id="disputesWrap" class="table-wrap"></div>
@@ -1340,21 +1340,27 @@
     function renderJobs() {
       const disputes = state.data.disputes || [];
       $("disputesWrap").innerHTML = disputes.length === 0
-        ? `<div class="empty">No open disputes.</div>`
-        : `<table><thead><tr><th>Job</th><th>Contractor</th><th>Dispute Reason</th><th>Actions</th></tr></thead><tbody>` +
-          disputes.map((j) => `<tr>
+        ? `<div class="empty">No job disputes right now.</div>`
+        : `<table><thead><tr><th>Job</th><th>Opened By</th><th>Client Rating</th><th>Dispute Reason</th><th>Status</th><th>Decision</th></tr></thead><tbody>` +
+          disputes.map((j) => {
+            const disp = j.dispute || {};
+            const isOpen = disp.status === "open";
+            return `<tr>
             <td>
               <div class="cell-main">${esc(j.service_label || j.service)}</div>
               <div class="cell-sub">${esc(j.address)}</div>
               <div style="margin-top:4px;"><button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button></div>
             </td>
-            <td>${esc(j.contractor_name || j.contractor_id || "—")}</td>
-            <td>${esc(j.dispute?.reason || "—")}</td>
-            <td><div class="actions-row">
+            <td><div class="cell-main">${esc(disp.opened_by_name || j.contractor_name || "—")}</div><div class="cell-sub">${esc(disp.opened_by_role || "contractor")}</div></td>
+            <td>${j.rating ? `★ ${j.rating.stars} <div class="cell-sub">${esc(j.rating.comment || "")}</div>` : "—"}</td>
+            <td>${esc(disp.reason || "—")}</td>
+            <td>${statusBadge(disp.status || "open")}${disp.decided_by_name ? `<div class="cell-sub">by ${esc(disp.decided_by_name)}</div>` : ""}</td>
+            <td>${isOpen ? `<div class="actions-row">
               <button class="btn btn-success btn-sm" onclick="decideDispute('${esc(j.id)}', true)">Uphold</button>
               <button class="btn btn-danger btn-sm" onclick="decideDispute('${esc(j.id)}', false)">Reject</button>
-            </div></td>
-          </tr>`).join("") + `</tbody></table>`;
+            </div>` : `<span class="cell-sub">${fmtDate(disp.decided_at)}</span>`}</td>
+          </tr>`;
+          }).join("") + `</tbody></table>`;
 
       const approvedPros = (state.data.contractors || []).filter((c) => c.vetting_status === "approved");
       const allPros = state.data.contractors || [];
@@ -1573,6 +1579,7 @@
             <div class="actions-row">
               <input id="newIssDesc" type="text" placeholder="Describe the issue…" style="flex:1;" />
               <button class="btn btn-primary btn-sm" onclick="addJobIssue('${esc(j.id)}')">Add Issue</button>
+              <button class="btn btn-danger btn-sm" onclick="openAdminDispute('${esc(j.id)}')">Open Job Dispute</button>
             </div>
           </div>
 
@@ -1622,6 +1629,21 @@
           body: JSON.stringify(payload),
         });
         toast("Job updated");
+        await loadDashboard();
+        await viewJobProfile(jobId);
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.openAdminDispute = async (jobId) => {
+      const title = ($("newIssTitle")?.value || "").trim();
+      const desc = ($("newIssDesc")?.value || "").trim();
+      const reason = [title, desc].filter(Boolean).join(": ") || window.prompt("Enter dispute reason (will appear in Job Disputes):", "");
+      if (!reason || reason.trim().length < 5) return toast("Enter a dispute reason (at least 5 characters)", true);
+      try {
+        await apiFetch(`/api/jobs/${encodeURIComponent(jobId)}/dispute`, {
+          method: "POST", body: JSON.stringify({ reason: reason.trim() }),
+        });
+        toast("Job dispute opened — visible in Job Disputes");
         await loadDashboard();
         await viewJobProfile(jobId);
       } catch (err) { toast(err.message, true); }

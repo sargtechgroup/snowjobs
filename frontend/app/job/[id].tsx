@@ -333,22 +333,25 @@ export default function JobDetail() {
         ) : null}
 
         <View style={styles.card} testID="job-price-card">
-          {job.estimate.lines.map((l) => (
-            <View key={l.label} style={styles.line}>
-              <Text style={[styles.body, { flex: 1 }]}>{l.label}</Text>
-              <Text style={styles.lineAmt}>{money(l.amount)}</Text>
+          {isCustomer ? (
+            <>
+              {job.estimate.lines.map((l) => (
+                <View key={l.label} style={styles.line}>
+                  <Text style={[styles.body, { flex: 1 }]}>{l.label}</Text>
+                  <Text style={styles.lineAmt}>{money(l.amount)}</Text>
+                </View>
+              ))}
+              <View style={styles.divider} />
+              <View style={styles.line}>
+                <Text style={styles.title}>{job.price !== job.estimate.total ? "Agreed price" : "Total"}</Text>
+                <Text style={styles.total} testID="job-price">{money(job.price)}</Text>
+              </View>
+            </>
+          ) : (
+            <View style={styles.line}>
+              <Text style={styles.title}>Your payout{job.tip_amount ? ` (includes ${money(job.tip_amount)} tip)` : ""}</Text>
+              <Text style={[styles.total, { color: colors.brandPrimary }]} testID="job-payout">{money(job.contractor_share)}</Text>
             </View>
-          ))}
-          <View style={styles.divider} />
-          <View style={styles.line}>
-            <Text style={styles.title}>{job.price !== job.estimate.total ? "Agreed price" : "Total"}</Text>
-            <Text style={styles.total} testID="job-price">{money(job.price)}</Text>
-          </View>
-          {isCustomer ? null : (
-          <View style={styles.line}>
-            <Text style={styles.body}>Your payout{job.tip_amount ? ` (includes ${money(job.tip_amount)} tip)` : ""}</Text>
-            <Text style={[styles.lineAmt, { color: colors.brandPrimary }]} testID="job-payout">{money(job.contractor_share)}</Text>
-          </View>
           )}
           <Text style={styles.body} testID="job-payment-note">
             {charged

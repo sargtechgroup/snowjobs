@@ -1,5 +1,6 @@
 import Ionicons from "@react-native-vector-icons/ionicons";
 import type { ImagePickerAsset } from "expo-image-picker";
+import * as Location from "expo-location";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import React, { useCallback, useState } from "react";
 import { ActivityIndicator, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
@@ -39,6 +40,8 @@ export default function JobDetail() {
   const [newPrice, setNewPrice] = useState("");
   const [priceNote, setPriceNote] = useState("");
   const [tipInput, setTipInput] = useState("");
+  const [mileageInput, setMileageInput] = useState("");
+  const [mileageUnit, setMileageUnit] = useState<"km" | "mi">("km");
   const [stars, setStars] = useState(5);
   const [comment, setComment] = useState("");
   const [reason, setReason] = useState("");
@@ -109,6 +112,34 @@ export default function JobDetail() {
       });
       return handle<Job>(res);
     }, `${kind === "before" ? "Before" : "After"} photo saved`);
+
+  const saveMileage = async (dist: number, unit: "km" | "mi", source: "gps" | "manual") => {
+    if (!(dist > 0 && dist <= 5000)) return toast("Enter a valid distance", "error");
+    await run("mileage", post("mileage", { distance: Math.round(dist * 100) / 100, unit, source }), `Saved ${dist.toFixed(1)} ${unit}`);
+    setMileageInput("");
+  };
+
+  const measureGpsDistance = async () => {
+    if (job?.lat == null || job?.lng == null) return toast("Job coordinates unavailable — enter distance manually", "error");
+    setBusy("mileage-gps");
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== "granted") return toast("Location permission needed to measure distance", "error");
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      const toRad = (d: number) => (d * Math.PI) / 180;
+      const dLat = toRad(job.lat - loc.coords.latitude);
+      const dLng = toRad(job.lng - loc.coords.longitude);
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(loc.coords.latitude)) * Math.cos(toRad(job.lat)) * Math.sin(dLng / 2) ** 2;
+      const km = Math.max(0.1, 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+      const val = mileageUnit === "km" ? km : km * 0.621371;
+      setMileageInput(val.toFixed(1));
+      toast(`Measured ${val.toFixed(1)} ${mileageUnit} — tap Save to record`, "success");
+    } catch {
+      toast("Could not read GPS location — enter distance manually", "error");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const sendTip = async (amt: number) => {
     if (!(amt >= 1 && amt <= 500)) return toast("Enter a tip between $1 and $500", "error");
@@ -341,6 +372,73 @@ export default function JobDetail() {
             <Button testID="after-photo-button" title={job.after_photo ? "Retake after photo" : "Take after photo"} icon="camera" variant={job.after_photo ? "ghost" : "primary"} loading={busy === "photo-after"} onPress={() => setSheet("after")} />
             <Button testID="complete-job-button" title="Mark complete" icon="checkmark-done" disabled={!job.after_photo} loading={busy === "complete"} onPress={() => run("complete", post("complete"), "Done! Your payout is on hold until it unlocks.")} />
           </>
+        ) : null}
+
+        {isAssigned && ["accepted", "in_progress", "completed", "paid"].includes(job.status) ? (
+          <View style={styles.card} testID="mileage-card">
+            <Text style={styles.title}>Mileage log (km / mi)</Text>
+            {job.mileage ? (
+              <Text style={[styles.body, { color: colors.brandPrimary, fontFamily: font.semibold }]}>
+                Recorded: {job.mileage.distance_km.toFixed(1)} km ({job.mileage.distance_mi.toFixed(1)} mi)
+              </Text>
+            ) : (
+              <Text style={styles.body}>Record your travel distance after accepting this job for tax &amp; expense logs.</Text>
+            )}
+            <View style={{ flexDirection: "row", gap: space.sm }}>
+              {(["km", "mi"] as const).map((u) => (
+                <Pressable
+                  key={u}
+                  testID={`mileage-unit-${u}`}
+                  onPress={() => setMileageUnit(u)}
+                  style={{
+                    flex: 1,
+                    alignItems: "center",
+                    paddingVertical: 9,
+                    borderRadius: radius.md,
+                    borderWidth: 1,
+                    borderColor: mileageUnit === u ? colors.brandPrimary : colors.border,
+                    backgroundColor: mileageUnit === u ? colors.brandPrimary : colors.surface,
+                  }}
+                >
+                  <Text style={{ fontFamily: font.bold, fontSize: 13, color: mileageUnit === u ? colors.onBrandPrimary : colors.onSurface }}>
+                    {u === "km" ? "Kilometres (km)" : "Miles (mi)"}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+            <TextInput
+              testID="mileage-input"
+              value={mileageInput}
+              onChangeText={(t) => setMileageInput(t.replace(/[^0-9.]/g, ""))}
+              keyboardType="decimal-pad"
+              placeholder={`Distance driven (${mileageUnit})`}
+              placeholderTextColor={colors.muted}
+              style={styles.field}
+            />
+            <View style={{ flexDirection: "row", gap: space.sm }}>
+              {job.lat != null && job.lng != null ? (
+                <Button
+                  testID="mileage-gps-button"
+                  title="Use GPS"
+                  icon="navigate-outline"
+                  variant="ghost"
+                  style={{ flex: 1 }}
+                  loading={busy === "mileage-gps"}
+                  onPress={measureGpsDistance}
+                />
+              ) : null}
+              <Button
+                testID="mileage-save-button"
+                title={job.mileage ? "Update" : "Save"}
+                icon="speedometer-outline"
+                variant="secondary"
+                style={{ flex: 1 }}
+                loading={busy === "mileage"}
+                disabled={!(parseFloat(mileageInput) > 0)}
+                onPress={() => saveMileage(parseFloat(mileageInput), mileageUnit, "manual")}
+              />
+            </View>
+          </View>
         ) : null}
 
         {canAdjust && job.proposed_price === null ? (

@@ -287,8 +287,13 @@ async def mobile_bounce(return_uri: str, request: Request, session_id: Optional[
   if (m) {{
     dest = base + (base.indexOf('?') >= 0 ? '&' : '?') + 'session_id=' + m[1];
   }}
-  document.getElementById('go').href = dest;
-  window.location.href = dest;
+  var isAndroid = /Android/i.test(navigator.userAgent || '');
+  var btnHref = dest;
+  if (isAndroid && dest.indexOf('exp://') === 0) {{
+    btnHref = 'intent://' + dest.slice(6) + '#Intent;scheme=exp;package=host.exp.exponent;end';
+  }}
+  document.getElementById('go').href = btnHref;
+  window.location.href = btnHref;
 }})();
 </script></body></html>"""
     return HTMLResponse(html)
@@ -1842,6 +1847,7 @@ def _build_receipt_data(job: dict, client_user: Optional[dict], contractor_user:
     if viewer in ("contractor", "owner"):
         data["contractor_payout"] = round2(job.get("contractor_share", 0))
         data["payout_status"] = job.get("payout_status") or "held"
+        data["mileage"] = job.get("mileage")
     if viewer == "owner":
         data["platform_fee"] = round2(job.get("platform_fee", 0))
     return data
@@ -1950,6 +1956,39 @@ async def send_receipt(job_id: str, base: str) -> None:
         logger.warning("receipt for job %s not sent: %s", job_id, getattr(exc, "detail", exc))
         state = "failed"
     await db.jobs.update_one({"id": job_id}, {"$set": {"receipt_status": state}})
+
+
+class MileageIn(BaseModel):
+    distance: float = Field(gt=0, le=5000)
+    unit: Literal["km", "mi"] = "km"
+    source: Literal["gps", "manual"] = "manual"
+    note: str = Field("", max_length=200)
+
+
+@api.post("/jobs/{job_id}/mileage")
+async def record_mileage(job_id: str, body: MileageIn, user=Depends(current_user)):
+    """Record contractor travel distance (km or mi) after accepting a job for tax/expense tracking."""
+    job = await get_job(job_id)
+    assigned(job, user)
+    if job["status"] not in ("accepted", "in_progress", "completed", "paid"):
+        raise HTTPException(400, "Mileage can only be recorded after accepting the job")
+    dist = round2(body.distance)
+    if body.unit == "km":
+        km = dist
+        mi = round2(dist * 0.621371)
+    else:
+        mi = dist
+        km = round2(dist * 1.60934)
+    mileage_doc = {
+        "distance": dist,
+        "unit": body.unit,
+        "distance_km": km,
+        "distance_mi": mi,
+        "source": body.source,
+        "note": body.note.strip(),
+        "recorded_at": now().isoformat(),
+    }
+    return await transition(job_id, {}, {"mileage": mileage_doc})
 
 
 class TipIn(BaseModel):
@@ -2183,6 +2222,9 @@ async def earnings(user=Depends(current_user)):
     total = lambda state: round2(sum(j["contractor_share"] for j in jobs if j["payout_status"] == state))  # noqa: E731
     week_ago = (now() - timedelta(days=7)).isoformat()
     held = [j["available_at"] for j in jobs if j["payout_status"] == "held"]
+    all_assigned = await db.jobs.find({"contractor_id": user["id"], **LIVE}, {"_id": 0, "mileage": 1}).to_list(1000)
+    total_km = round2(sum((j.get("mileage") or {}).get("distance_km", 0) for j in all_assigned))
+    total_mi = round2(sum((j.get("mileage") or {}).get("distance_mi", 0) for j in all_assigned))
     return {
         "total_earned": round2(sum(j["contractor_share"] for j in jobs)),
         "commission_paid": round2(sum(j["platform_fee"] for j in jobs)),
@@ -2191,9 +2233,11 @@ async def earnings(user=Depends(current_user)):
         "next_unlock_at": min(held, default=None),
         "this_week": round2(sum(j["contractor_share"] for j in jobs if (j.get("completed_at") or "") >= week_ago)),
         "jobs_done": len(jobs),
+        "total_km": total_km,
+        "total_mi": total_mi,
         "share_pct": int(CONTRACTOR_SHARE * 100),
         "transactions": [{k: j.get(k) for k in ("id", "service_label", "address", "price", "contractor_share", "platform_fee",
-                                                "payout_status", "available_at", "completed_at")} for j in jobs[:50]],
+                                                "payout_status", "available_at", "completed_at", "mileage")} for j in jobs[:50]],
     }
 
 

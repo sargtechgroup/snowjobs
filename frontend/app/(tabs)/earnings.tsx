@@ -24,6 +24,8 @@ type Earnings = {
   next_unlock_at: string | null;
   this_week: number;
   jobs_done: number;
+  total_km?: number;
+  total_mi?: number;
   share_pct: number;
   transactions: { id: string; service_label: string; address: string; price: number; contractor_share: number; platform_fee: number; payout_status: string; available_at: string }[];
 };
@@ -122,7 +124,8 @@ export default function EarningsScreen() {
 
           <View style={styles.card} testID="commission-card">
             <Text style={styles.cardTitle}>Earnings summary</Text>
-            <Row label={`Completed jobs`} value={String(data.jobs_done)} />
+            <Row label="Completed jobs" value={String(data.jobs_done)} />
+            <Row label="Distance logged" value={`${(data.total_km ?? 0).toFixed(1)} km (${(data.total_mi ?? 0).toFixed(1)} mi)`} />
             <Row label="Total earned" value={money(data.total_earned)} bold testID="earnings-total" />
           </View>
 

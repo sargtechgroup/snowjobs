@@ -115,6 +115,7 @@ export type Job = {
   payout_status: string | null;
   tip_amount?: number;
   tip_at?: string | null;
+  mileage?: { distance: number; unit: "km" | "mi"; distance_km: number; distance_mi: number; source: string; note?: string; recorded_at: string } | null;
   lat: number | null;
   lng: number | null;
   is_demo?: boolean;

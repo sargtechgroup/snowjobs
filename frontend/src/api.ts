@@ -92,6 +92,11 @@ export type User = {
   rating: number;
   rating_count: number;
   posting_paused?: boolean;
+  contractor_paused?: boolean;
+  contractor_pause_reason?: string | null;
+  admin_review_required?: boolean;
+  admin_review_tier?: string | null;
+  is_premium?: boolean;
 };
 
 export type JobIssue = {

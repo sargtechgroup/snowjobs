@@ -222,6 +222,12 @@ def public_user(u: dict) -> dict:
         "owns_truck": "truck" in (u.get("equipment") or []),
         "rating": u.get("rating", 5.0), "rating_count": u.get("rating_count", 0),
         "client_rating": u.get("client_rating", 5.0), "posting_paused": bool(u.get("posting_paused")),
+        "contractor_paused": bool(u.get("contractor_paused")),
+        "contractor_pause_reason": u.get("contractor_pause_reason"),
+        "admin_review_required": bool(u.get("admin_review_required")),
+        "admin_review_tier": u.get("admin_review_tier"),
+        "admin_review_reason": u.get("admin_review_reason"),
+        "is_premium": bool(u.get("is_premium")),
         "contractor_ack": bool(u.get("independent_contractor_ack_at")),
         "has_card": bool(u.get("payment_method_id")) or (bool(u.get("is_demo")) and test_mode())}
 
@@ -752,6 +758,8 @@ def require_contractor(user: dict):
     require_role(user, "contractor")
     if user.get("vetting_status") != "approved":
         raise HTTPException(403, "Your contractor application must be approved first")
+    if user.get("contractor_paused"):
+        raise HTTPException(403, user.get("contractor_pause_reason") or "Your contractor account is paused pending admin review")
 
 
 def require_owner(user: dict):
@@ -1306,7 +1314,12 @@ async def open_jobs(service: Optional[str] = None, user=Depends(current_user)):
     q = {"status": "open", "customer_id": {"$ne": user["id"]}, **not_reserved_for_others(user["id"]), **LIVE}
     if service:
         q["service"] = service
-    return await db.jobs.find(q, JOB_FIELDS).sort("created_at", -1).to_list(200)
+    items = await db.jobs.find(q, JOB_FIELDS).sort("created_at", -1).to_list(200)
+    # Best lots (highest contractor payout) are surfaced first for top-rated (4.75+) or Premium contractors.
+    rating = float(user.get("rating") if user.get("rating") is not None else 5.0)
+    if user.get("is_premium") or rating >= 4.75:
+        items.sort(key=lambda j: (-float(j.get("contractor_share") or 0), -(len(str(j.get("created_at") or "")))))
+    return items
 
 
 @api.get("/jobs/{job_id}")
@@ -1865,12 +1878,49 @@ async def refresh_client_rating(customer_id: str) -> None:
 
 # ---------------------------------------------------------------- ratings + disputes
 async def refresh_rating(contractor_id: str) -> None:
-    """Everyone starts at 5.0; the score is the average of client ratings, minus ratings removed after a dispute."""
+    """Everyone starts at 5.0; the score is the cumulative average across ALL prior client ratings (minus upheld disputes).
+    Governance thresholds (based on TOTAL cumulative average, never a single review):
+      - <= 3.5 stars: auto-pause contractor account + require admin review
+      - <= 4.0 stars: require admin review (contractor can still work unless suspended)
+      - <= 4.5 stars: require admin review (contractor can still work unless suspended)
+    """
     jobs = await db.jobs.find({"contractor_id": contractor_id, "rating.stars": {"$exists": True},
                                "dispute.status": {"$ne": "upheld"}, **LIVE}, {"_id": 0, "rating": 1}).to_list(2000)
     stars = [j["rating"]["stars"] for j in jobs]
-    await db.users.update_one({"user_id": contractor_id}, {"$set": {
-        "rating": round(sum(stars) / len(stars), 2) if stars else 5.0, "rating_count": len(stars)}})
+    avg = round(sum(stars) / len(stars), 2) if stars else 5.0
+    count = len(stars)
+    updates: dict = {"rating": avg, "rating_count": count}
+    if count > 0:
+        if avg <= 3.5:
+            reason = f"Cumulative average dropped to {avg:.2f}★ across {count} reviews (≤ 3.5★) — account paused pending admin review"
+            updates.update({
+                "contractor_paused": True,
+                "contractor_pause_reason": reason,
+                "admin_review_required": True,
+                "admin_review_tier": "pause_3.5",
+                "admin_review_reason": reason,
+                "admin_review_at": now().isoformat(),
+            })
+        elif avg <= 4.0:
+            updates.update({
+                "admin_review_required": True,
+                "admin_review_tier": "review_4.0",
+                "admin_review_reason": f"Cumulative average is {avg:.2f}★ across {count} reviews (≤ 4.0★) — admin review required",
+                "admin_review_at": now().isoformat(),
+            })
+        elif avg <= 4.5:
+            updates.update({
+                "admin_review_required": True,
+                "admin_review_tier": "review_4.5",
+                "admin_review_reason": f"Cumulative average is {avg:.2f}★ across {count} reviews (≤ 4.5★) — admin review required",
+                "admin_review_at": now().isoformat(),
+            })
+        else:
+            # Above 4.5★: clear rating-triggered review flags (preserve any active dispute review).
+            cur = await db.users.find_one({"user_id": contractor_id}, {"_id": 0, "admin_review_tier": 1}) or {}
+            if cur.get("admin_review_tier") in ("pause_3.5", "review_4.0", "review_4.5"):
+                updates.update({"admin_review_required": False, "admin_review_tier": None, "admin_review_reason": None})
+    await db.users.update_one({"user_id": contractor_id}, {"$set": updates})
 
 
 class RatingIn(BaseModel):
@@ -1930,7 +1980,7 @@ async def dispute_rating(job_id: str, body: DisputeIn, user=Depends(current_user
         "opened_by_role": role,
         "at": now().isoformat(),
     }
-    return await transition(
+    updated = await transition(
         job_id,
         {},
         {"dispute": dispute_doc},
@@ -1938,6 +1988,18 @@ async def dispute_rating(job_id: str, body: DisputeIn, user=Depends(current_user
         log_detail=f"Dispute opened by {role}: {body.reason.strip()[:120]}",
         actor=user,
     )
+    # Contractor disputing a review creates an admin review while allowing them to keep working unless suspended.
+    if is_pro and job.get("contractor_id"):
+        await db.users.update_one(
+            {"user_id": job["contractor_id"]},
+            {"$set": {
+                "admin_review_required": True,
+                "admin_review_tier": "dispute",
+                "admin_review_reason": f"Contractor disputed review on job {job_id}: {body.reason.strip()[:120]}",
+                "admin_review_at": now().isoformat(),
+            }},
+        )
+    return updated
 
 
 @api.post("/jobs/{job_id}/cancel")
@@ -3009,6 +3071,42 @@ async def vet_contractor(user_id: str, body: DecisionIn, user=Depends(current_us
     return {"ok": True}
 
 
+class ContractorReviewActionIn(BaseModel):
+    action: Literal["clear", "suspend", "unpause"]
+    note: str = Field("", max_length=300)
+
+
+@api.post("/owner/contractors/{user_id}/review-action")
+async def owner_contractor_review_action(user_id: str, body: ContractorReviewActionIn, user=Depends(current_user)):
+    """Admin action on contractor rating/dispute review: clear review, suspend/pause contractor, or unpause."""
+    require_owner(user)
+    ts = now().isoformat()
+    if body.action == "clear":
+        patch = {"admin_review_required": False, "admin_review_tier": None, "admin_review_reason": None, "admin_review_cleared_at": ts, "admin_review_cleared_by": user["id"]}
+    elif body.action == "suspend":
+        patch = {
+            "contractor_paused": True,
+            "contractor_pause_reason": body.note.strip() or "Account suspended by admin following review",
+            "admin_review_required": True,
+            "admin_review_tier": "suspended",
+            "admin_review_reason": body.note.strip() or "Suspended by admin",
+            "admin_review_at": ts,
+        }
+    else:  # unpause
+        patch = {
+            "contractor_paused": False,
+            "contractor_pause_reason": None,
+            "admin_review_required": False,
+            "admin_review_tier": None,
+            "admin_review_reason": None,
+            "admin_review_cleared_at": ts,
+        }
+    res = await db.users.update_one({"user_id": user_id}, {"$set": patch})
+    if not res.matched_count:
+        raise HTTPException(404, "Contractor not found")
+    return {"ok": True, **patch}
+
+
 class PauseIn(BaseModel):
     paused: bool
 
@@ -3208,6 +3306,12 @@ async def owner_dashboard(user=Depends(current_user)):
         "rating_count": u.get("rating_count", 0),
         "client_rating": u.get("client_rating", 5.0),
         "client_rating_count": u.get("client_rating_count", 0),
+        "contractor_paused": bool(u.get("contractor_paused")),
+        "contractor_pause_reason": u.get("contractor_pause_reason"),
+        "admin_review_required": bool(u.get("admin_review_required")),
+        "admin_review_tier": u.get("admin_review_tier"),
+        "admin_review_reason": u.get("admin_review_reason"),
+        "is_premium": bool(u.get("is_premium")),
         "payouts_enabled": bool(u.get("payouts_enabled")),
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "has_card": bool(u.get("payment_method_id")),

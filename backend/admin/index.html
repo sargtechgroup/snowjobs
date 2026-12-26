@@ -671,6 +671,16 @@
         <div class="card">
           <div class="card-header">
             <div>
+              <h2>Contractor Rating &amp; Dispute Admin Reviews</h2>
+              <div class="sub">Rules (cumulative average across all prior reviews): ≤ 4.5★ &amp; ≤ 4.0★ flag for review (can still work); ≤ 3.5★ auto-pauses account + requires review. Disputed reviews also appear here.</div>
+            </div>
+          </div>
+          <div id="contractorReviewsWrap" class="table-wrap"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
               <h2>Contractor Vetting &amp; Roster</h2>
               <div class="sub">Review applications, ratings, and Stripe Connect payout readiness.</div>
             </div>
@@ -1290,7 +1300,24 @@
     function renderContractors() {
       const f = state.contractorFilter;
       const allJobs = state.data.jobs || [];
-      const list = (state.data.contractors || []).filter((c) => f === "all" || c.vetting_status === f);
+      const allPros = state.data.contractors || [];
+      const flagged = allPros.filter((c) => c.admin_review_required || c.contractor_paused);
+      $("contractorReviewsWrap").innerHTML = flagged.length === 0
+        ? `<div class="empty">No contractors currently flagged for rating or dispute review.</div>`
+        : `<table><thead><tr><th>Contractor</th><th>Cumulative Rating</th><th>Account Status</th><th>Review Trigger / Reason</th><th>Actions</th></tr></thead><tbody>` +
+          flagged.map((c) => `<tr>
+            <td><div class="cell-main">${esc(c.name || "Unnamed")}</div><div class="cell-sub">${esc(c.email || "—")}</div></td>
+            <td class="cell-main">★ ${(Number(c.rating) || 5).toFixed(2)} <span class="cell-sub">(${c.rating_count || 0} reviews)</span></td>
+            <td>${c.contractor_paused ? '<span class="badge badge-red">Paused / Suspended</span>' : '<span class="badge badge-yellow">Active (Under Review)</span>'}</td>
+            <td>${esc(c.admin_review_reason || c.contractor_pause_reason || c.admin_review_tier || "Review required")}</td>
+            <td><div class="actions-row">
+              <button class="btn btn-outline btn-sm" onclick="viewProfile('${esc(c.user_id)}')">Profile</button>
+              <button class="btn btn-success btn-sm" onclick="contractorReviewAction('${esc(c.user_id)}', '${c.contractor_paused ? "unpause" : "clear"}')">${c.contractor_paused ? "Unpause & Clear" : "Clear Review"}</button>
+              ${!c.contractor_paused ? `<button class="btn btn-danger btn-sm" onclick="contractorReviewAction('${esc(c.user_id)}', 'suspend')">Suspend</button>` : ""}
+            </div></td>
+          </tr>`).join("") + `</tbody></table>`;
+
+      const list = allPros.filter((c) => f === "all" || c.vetting_status === f);
       $("contractorsWrap").innerHTML = list.length === 0
         ? `<div class="empty">No contractors in this category.</div>`
         : `<table><thead><tr><th>Contractor</th><th>Status</th><th>Associated Jobs</th><th>Phone &amp; Experience</th><th>Rating</th><th>Decision</th></tr></thead><tbody>` +
@@ -1325,6 +1352,22 @@
           </tr>`;
           }).join("") + `</tbody></table>`;
     }
+
+    window.contractorReviewAction = async (userId, action) => {
+      let note = "";
+      if (action === "suspend") {
+        const input = window.prompt("Suspension reason (shown to contractor):", "Suspended following admin rating/dispute review");
+        if (input === null) return;
+        note = input.trim();
+      }
+      try {
+        await apiFetch(`/api/owner/contractors/${encodeURIComponent(userId)}/review-action`, {
+          method: "POST", body: JSON.stringify({ action, note }),
+        });
+        toast(action === "suspend" ? "Contractor suspended" : action === "unpause" ? "Contractor unpaused" : "Admin review cleared");
+        await loadDashboard();
+      } catch (err) { toast(err.message, true); }
+    };
 
     window.filterJobsByContractor = (contractorId) => {
       state.tab = "jobs";

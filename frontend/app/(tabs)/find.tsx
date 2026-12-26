@@ -140,7 +140,13 @@ export default function FindScreen() {
   };
 
   const dist = (j: Job) => (coords && j.lat != null && j.lng != null ? milesBetween(coords, { lat: j.lat, lng: j.lng }) : undefined);
-  const early = isSubscribed ? [] : (jobs ?? []).filter((j) => !!cutoff && j.created_at > cutoff && !j.offered_to?.includes(user?.user_id ?? ""));
+  const myRating = user?.rating ?? 5.0;
+  const hasPriority = isSubscribed || Boolean(user?.is_premium) || myRating >= 4.75;
+  // Rating-based priority queue for best lots: 4.75+ or YardHero Plus = instant access;
+  // 4.5–4.74 = 10 min delay; 4.0–4.49 = 20 min delay; < 4.0 = 30 min delay. Paying for Plus bypasses rating delays!
+  const delayMin = hasPriority ? 0 : myRating >= 4.5 ? 10 : myRating >= 4.0 ? 20 : 30;
+  const tierCutoff = delayMin > 0 ? new Date(Date.now() - delayMin * 60 * 1000).toISOString() : "";
+  const early = hasPriority ? [] : (jobs ?? []).filter((j) => !!tierCutoff && j.created_at > tierCutoff && !j.offered_to?.includes(user?.user_id ?? ""));
   const visible = (jobs ?? []).filter((j) => !early.includes(j));
   const sorted = coords ? [...visible].sort((a, b) => (dist(a) ?? Infinity) - (dist(b) ?? Infinity)) : visible;
 
@@ -160,6 +166,20 @@ export default function FindScreen() {
       <View style={{ flex: 1, backgroundColor: colors.surface }} testID="find-screen">
         <Header title="Find gigs" subtitle="Contractor check" />
         <VettingForm />
+      </View>
+    );
+  }
+
+  if (user?.contractor_paused) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.surface }} testID="contractor-paused-screen">
+        <Header title="Account paused" subtitle="Pending admin review" />
+        <EmptyState
+          icon="pause-circle-outline"
+          title="Contractor account paused"
+          body={user.contractor_pause_reason || "Your account is paused pending an admin review of your cumulative star rating or open dispute."}
+          action={<Button title="Refresh status" variant="ghost" onPress={refresh} />}
+        />
       </View>
     );
   }
@@ -301,10 +321,18 @@ export default function FindScreen() {
                     </Text>
                   </View>
                 ) : null}
+                {user?.admin_review_required ? (
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: "rgba(230, 119, 0, 0.12)" }}>
+                    <Ionicons name="shield-half-outline" size={18} color={colors.warning} />
+                    <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 12, color: colors.onSurface }}>
+                      Account under admin review (★ {myRating.toFixed(2)}). You can continue accepting gigs unless suspended.
+                    </Text>
+                  </View>
+                ) : null}
                 {early.length ? (
                   <Pressable testID="early-access-banner" onPress={() => router.push("/paywall")} style={{ flexDirection: "row", alignItems: "center", gap: space.sm, padding: space.md, borderRadius: radius.md, backgroundColor: colors.brandSecondary }}>
                     <Text style={{ flex: 1, fontFamily: font.semibold, fontSize: 12, color: colors.onBrandSecondary }}>
-                      {early.length} new gig{early.length > 1 ? "s" : ""} just posted. Plus members see them first.
+                      {early.length} top gig{early.length > 1 ? "s" : ""} reserved for 5★ pros &amp; YardHero Plus ({delayMin} min wait at ★ {myRating.toFixed(1)}). Upgrade to bypass!
                     </Text>
                     <Text style={{ fontFamily: font.bold, fontSize: 12, color: colors.brandPrimary }}>Get Plus</Text>
                   </Pressable>

@@ -1770,26 +1770,39 @@ async def cancel_job(job_id: str, user=Depends(current_user)):
     if job["customer_id"] != user["id"]:
         raise HTTPException(404, "Job not found")
     was_accepted = job["status"] == "accepted"
+    created_dt = _parse_dt(job.get("created_at") or now())
+    elapsed_min = (now() - created_dt).total_seconds() / 60.0
+    within_grace = elapsed_min <= 30.0
+
     job = await transition(job_id, {"status": {"$in": ["open", "accepted"]}}, {}, "cancelled")
 
-    # Open job (not yet accepted): release card hold with $0 fee.
+    # Rule 1: Nobody accepted yet -> 100% return (release pre-auth hold, $0 fee).
     if not was_accepted:
         released = await release_hold(job)
-        changes = {"cancellation_fee": 0.0, "cancellation_fee_pct": 0.0}
+        changes = {"cancellation_fee": 0.0, "cancellation_fee_pct": 0.0, "refunded_amount": round2(job["price"])}
         if released:
             changes["hold_status"] = "released"
             changes["refund_status"] = "released"
+        elif job.get("payment_intents"):
+            try:
+                await refund(job)
+                changes["refund_status"] = "refunded"
+            except stripe.StripeError as e:
+                logger.error("refund for job %s failed: %s", job_id, e)
+                changes["refund_status"] = "failed"
         return await transition(job_id, {}, changes)
 
-    # Accepted job: apply 25% cancellation fee (or admin-configured default) and refund the remainder.
+    # Rule 2: Accepted, cancelled within 30 minutes of scheduling -> 100% full refund ($0 fee).
+    # Rule 3: Accepted, cancelled after 30 minutes -> 75% refund (25% cancellation fee, admin-overridable).
     pricing = await get_pricing()
-    fee_pct = float(pricing.get("cancellation_fee_pct", DEFAULT_CANCELLATION_FEE_PCT))
+    fee_pct = 0.0 if within_grace else float(pricing.get("cancellation_fee_pct", DEFAULT_CANCELLATION_FEE_PCT))
     fee_dollars = round2(job["price"] * fee_pct)
     refund_dollars = round2(max(0.0, job["price"] - fee_dollars))
     changes = {
         "cancellation_fee": fee_dollars,
         "cancellation_fee_pct": fee_pct,
         "refunded_amount": refund_dollars,
+        "cancelled_within_grace": within_grace,
     }
     if job.get("payment_intents"):
         try:

@@ -47,8 +47,8 @@ export const TERMS_SECTIONS: TermsSection[] = [
     id: "refunds-promos",
     title: "4. Refunds & Promos",
     items: [
-      "Cancellations Before Acceptance: Clients may cancel an open job at no charge before a contractor accepts it, and the card authorization hold is released in full.",
-      "Cancellations After Acceptance (Cancellation Fee): If a client cancels after a contractor has accepted the job, a cancellation fee applies to compensate for reserved time and dispatch (subject to platform admin review or waiver in exceptional circumstances), and the remaining balance is refunded to the original card.",
+      "Cancellations & 30-Minute Free Window: If no contractor accepts your callout, or if you cancel within 30 minutes of scheduling, you receive a full return and your pre-authorization hold is released or refunded in full.",
+      "Cancellations After 30 Minutes (Accepted Callouts): If a contractor has accepted your callout and you cancel more than 30 minutes after scheduling, a cancellation fee applies to compensate for reserved time and dispatch (subject to platform admin override or waiver in exceptional circumstances), and the remaining balance is refunded to your card.",
       "Refund Processing: Approved refunds are returned to the original payment method. Processing times depend on your card issuer (typically 5–10 business days).",
       "Loyalty & Referral Promos: Loyalty discounts, welcome offers, and neighbour referral credits apply automatically to eligible jobs as displayed at checkout. Cancelled or refunded jobs do not count toward loyalty milestones.",
       "Promo Restrictions: Promotional discounts have no cash value, are non-transferable, cannot be combined unless explicitly stated, and may be modified, expired, or revoked if fraud, self-referral, or duplicate-account abuse is detected.",

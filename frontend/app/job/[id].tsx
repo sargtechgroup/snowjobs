@@ -641,15 +641,26 @@ export default function JobDetail() {
           <Button testID="view-receipt-button" title="View receipt" icon="receipt-outline" variant="secondary" onPress={() => router.push(`/receipt/${job.id}`)} />
         ) : null}
 
-        {isCustomer && ["open", "accepted"].includes(job.status) ? (
-          <Button
-            testID="cancel-job-button"
-            title={job.status === "accepted" ? "Cancel job (cancellation fee applies)" : "Cancel job & release hold"}
-            variant="ghost"
-            loading={busy === "cancel"}
-            onPress={() => run("cancel", post("cancel"), job.status === "accepted" ? "Job cancelled (partial refund issued)" : "Job cancelled & hold released")}
-          />
-        ) : null}
+        {isCustomer && ["open", "accepted"].includes(job.status) ? (() => {
+          const minsSince = (Date.now() - new Date(job.created_at).getTime()) / 60000;
+          const freeCancel = job.status === "open" || minsSince <= 30;
+          const minsLeft = Math.max(0, Math.ceil(30 - minsSince));
+          return (
+            <Button
+              testID="cancel-job-button"
+              title={
+                job.status === "open"
+                  ? "Cancel callout & release hold (full refund)"
+                  : freeCancel
+                    ? `Cancel callout — free full refund (${minsLeft} min left)`
+                    : "Cancel callout (cancellation fee applies)"
+              }
+              variant="ghost"
+              loading={busy === "cancel"}
+              onPress={() => run("cancel", post("cancel"), freeCancel ? "Callout cancelled — full refund issued" : "Callout cancelled — partial refund issued")}
+            />
+          );
+        })() : null}
       </KeyboardAwareScrollView>
 
       <PhotoSheet visible={sheet !== null} kind={sheet ?? "before"} onClose={() => setSheet(null)} onPicked={(a) => upload(sheet ?? "before", a)} />

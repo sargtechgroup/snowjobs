@@ -2289,6 +2289,48 @@ class JobIn(EstimateIn):
     lat: Optional[float] = None
     lng: Optional[float] = None
     payment_method: Literal["credits", "card"] = "card"
+    maintenance_frequency: Optional[Literal["weekly", "biweekly", "monthly"]] = None
+    maintenance_day: Optional[str] = Field(None, max_length=20)
+    maintenance_time: Optional[str] = Field(None, max_length=40)
+
+
+_LAWN_FREQ_DAYS = {"weekly": 7, "biweekly": 14, "monthly": 28}
+_LAWN_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+
+def _next_lawn_date(frequency: str, preferred_day: Optional[str] = None, from_dt: Optional[datetime] = None) -> str:
+    """Compute the next YYYY-MM-DD date for a recurring lawn maintenance schedule."""
+    base = (from_dt or now()).date()
+    step = _LAWN_FREQ_DAYS.get(frequency, 7)
+    target = base + timedelta(days=step)
+    if preferred_day and preferred_day in _LAWN_DAYS:
+        want_wd = _LAWN_DAYS.index(preferred_day)
+        diff = (want_wd - target.weekday()) % 7
+        target = target + timedelta(days=diff)
+    return target.isoformat()
+
+
+class LawnScheduleIn(BaseModel):
+    sqft: int = Field(ge=50, le=200000)
+    conditions: List[str] = []
+    address: str = Field(min_length=3, max_length=200)
+    notes: str = Field("", max_length=1000)
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    frequency: Literal["weekly", "biweekly", "monthly"] = "weekly"
+    day_of_week: str = Field("Saturday", max_length=20)
+    time_window: str = Field("Morning (8 AM - 12 PM)", max_length=40)
+    start_date: Optional[str] = Field(None, max_length=20)
+    payment_method: Literal["credits", "card"] = "card"
+
+
+class LawnScheduleUpdateIn(BaseModel):
+    status: Optional[Literal["active", "paused", "cancelled"]] = None
+    frequency: Optional[Literal["weekly", "biweekly", "monthly"]] = None
+    day_of_week: Optional[str] = Field(None, max_length=20)
+    time_window: Optional[str] = Field(None, max_length=40)
+    notes: Optional[str] = Field(None, max_length=1000)
+    next_run_date: Optional[str] = Field(None, max_length=20)
 
 
 @api.get("/address/autocomplete")
@@ -2436,6 +2478,8 @@ def new_job(customer: dict, body: dict, est: dict, services: dict, pos: Optional
 async def create_job(body: JobIn, user=Depends(current_user)):
     require_role(user, "customer")
     can_post(user)
+    if body.maintenance_frequency and body.service != "lawn":
+        raise HTTPException(400, "Scheduled maintenance is only available for Lawn Mowing.")
     await card_for(user, method=body.payment_method)
     pricing = await get_pricing()
     services = pricing["services"]
@@ -2468,8 +2512,192 @@ async def create_job(body: JobIn, user=Depends(current_user)):
     if favs:  # favourites get first pick for 24 hours
         job.update({"offered_to": [f["user_id"] for f in favs], "preferred_contractor_name": "your favourite contractors",
                     "reserved_until": (now() + timedelta(hours=24)).isoformat()})
+    if body.service == "lawn" and body.maintenance_frequency:
+        sched_id = f"lsched_{uuid.uuid4().hex[:12]}"
+        day_name = body.maintenance_day if body.maintenance_day in _LAWN_DAYS else _LAWN_DAYS[now().weekday()]
+        time_win = (body.maintenance_time or "Morning (8 AM - 12 PM)").strip()
+        next_dt = _next_lawn_date(body.maintenance_frequency, day_name)
+        sched_doc = {
+            "id": sched_id,
+            "customer_id": user["id"],
+            "customer_name": user.get("name") or "Client",
+            "service": "lawn",
+            "service_label": services.get("lawn", {}).get("label", "Lawn Mowing"),
+            "sqft": body.sqft,
+            "conditions": list(body.conditions or []),
+            "address": body.address.strip(),
+            "notes": body.notes.strip(),
+            "lat": pos[0] if pos else None,
+            "lng": pos[1] if pos else None,
+            "frequency": body.maintenance_frequency,
+            "day_of_week": day_name,
+            "time_window": time_win,
+            "payment_method": body.payment_method,
+            "estimated_price": float(job["price"]),
+            "status": "active",
+            "next_run_date": next_dt,
+            "last_booked_date": now().date().isoformat(),
+            "visits_created": 1,
+            "created_at": now().isoformat(),
+            "updated_at": now().isoformat(),
+        }
+        await db.lawn_schedules.insert_one(sched_doc.copy())
+        job["maintenance_schedule_id"] = sched_id
+        job["maintenance_frequency"] = body.maintenance_frequency
     await db.jobs.insert_one(job.copy())
     return job
+
+
+@api.get("/lawn-schedules/mine")
+async def list_my_lawn_schedules(user=Depends(current_user)):
+    """List all recurring Lawn Maintenance schedules for the signed-in client."""
+    items = await db.lawn_schedules.find({"customer_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return items
+
+
+@api.post("/lawn-schedules")
+async def create_lawn_schedule(body: LawnScheduleIn, user=Depends(current_user)):
+    """Create a recurring Lawn Maintenance schedule (Lawn Mowing only)."""
+    require_role(user, "customer")
+    can_post(user)
+    pricing = await get_pricing()
+    services = pricing["services"]
+    pos = (body.lat, body.lng) if (body.lat is not None and body.lng is not None) else await geocode(body.address)
+    est = await with_loyalty(estimate(pricing, "lawn", body.sqft, body.conditions), user["id"])
+    day_name = body.day_of_week if body.day_of_week in _LAWN_DAYS else "Saturday"
+    next_dt = (body.start_date or "").strip() or _next_lawn_date(body.frequency, day_name)
+    sched_id = f"lsched_{uuid.uuid4().hex[:12]}"
+    doc = {
+        "id": sched_id,
+        "customer_id": user["id"],
+        "customer_name": user.get("name") or "Client",
+        "service": "lawn",
+        "service_label": services.get("lawn", {}).get("label", "Lawn Mowing"),
+        "sqft": body.sqft,
+        "conditions": list(body.conditions or []),
+        "address": body.address.strip(),
+        "notes": body.notes.strip(),
+        "lat": pos[0] if pos else None,
+        "lng": pos[1] if pos else None,
+        "frequency": body.frequency,
+        "day_of_week": day_name,
+        "time_window": body.time_window.strip() or "Morning (8 AM - 12 PM)",
+        "payment_method": body.payment_method,
+        "estimated_price": float(est["total"]),
+        "status": "active",
+        "next_run_date": next_dt,
+        "last_booked_date": None,
+        "visits_created": 0,
+        "created_at": now().isoformat(),
+        "updated_at": now().isoformat(),
+    }
+    await db.lawn_schedules.insert_one(doc.copy())
+    return doc
+
+
+@api.patch("/lawn-schedules/{schedule_id}")
+async def update_lawn_schedule(schedule_id: str, body: LawnScheduleUpdateIn, user=Depends(current_user)):
+    sched = await db.lawn_schedules.find_one({"id": schedule_id}, {"_id": 0})
+    if not sched or (sched["customer_id"] != user["id"] and not user.get("is_owner")):
+        raise HTTPException(404, "Lawn maintenance schedule not found")
+    updates = {k: v for k, v in body.model_dump().items() if v is not None}
+    if "day_of_week" in updates and updates["day_of_week"] not in _LAWN_DAYS:
+        raise HTTPException(400, "Invalid day of week")
+    if ("frequency" in updates or "day_of_week" in updates) and "next_run_date" not in updates:
+        updates["next_run_date"] = _next_lawn_date(
+            updates.get("frequency", sched["frequency"]),
+            updates.get("day_of_week", sched.get("day_of_week")),
+        )
+    if not updates:
+        raise HTTPException(400, "No fields to update")
+    updates["updated_at"] = now().isoformat()
+    await db.lawn_schedules.update_one({"id": schedule_id}, {"$set": updates})
+    return await db.lawn_schedules.find_one({"id": schedule_id}, {"_id": 0})
+
+
+async def _spawn_job_from_lawn_schedule(sched: dict, user: dict) -> dict:
+    """Create a real Lawn Mowing job from an active recurring lawn maintenance schedule."""
+    pricing = await get_pricing()
+    services = pricing["services"]
+    pos = (sched["lat"], sched["lng"]) if (sched.get("lat") is not None and sched.get("lng") is not None) else await geocode(sched["address"])
+    est = await with_loyalty(estimate(pricing, "lawn", int(sched["sqft"]), sched.get("conditions") or []), user["id"])
+    method = sched.get("payment_method") or "card"
+    await card_for(user, method=method)
+    payload = {
+        "service": "lawn",
+        "sqft": int(sched["sqft"]),
+        "conditions": sched.get("conditions") or [],
+        "address": sched["address"],
+        "notes": sched.get("notes") or "",
+        "scheduled_for": f"{sched.get('day_of_week', 'Scheduled')} · {sched.get('time_window', 'Morning')}",
+        "lat": pos[0] if pos else None,
+        "lng": pos[1] if pos else None,
+    }
+    job = new_job(user, payload, est, services, pos)
+    job["payment_method"] = method
+    job["maintenance_schedule_id"] = sched["id"]
+    job["maintenance_frequency"] = sched["frequency"]
+    hold_id = await hold_card(job, cents(job["price"]), method=method)
+    job.update({
+        "payment_hold_intent_id": hold_id,
+        "hold_amount_cents": cents(job["price"]),
+        "hold_status": "authorized",
+    })
+    favs = await db.users.find({"user_id": {"$in": user.get("favorite_contractors") or []}, "vetting_status": "approved"},
+                               {"_id": 0, "user_id": 1}).to_list(100)
+    if favs:
+        job.update({"offered_to": [f["user_id"] for f in favs], "preferred_contractor_name": "your favourite contractors",
+                    "reserved_until": (now() + timedelta(hours=24)).isoformat()})
+    await db.jobs.insert_one(job.copy())
+    next_dt = _next_lawn_date(sched["frequency"], sched.get("day_of_week"))
+    await db.lawn_schedules.update_one(
+        {"id": sched["id"]},
+        {"$set": {
+            "last_booked_date": now().date().isoformat(),
+            "next_run_date": next_dt,
+            "estimated_price": float(job["price"]),
+            "visits_created": int(sched.get("visits_created") or 0) + 1,
+            "updated_at": now().isoformat(),
+        }},
+    )
+    return job
+
+
+@api.post("/lawn-schedules/{schedule_id}/run-now")
+async def run_lawn_schedule_now(schedule_id: str, user=Depends(current_user)):
+    """Immediately book the next scheduled Lawn Mowing visit and advance the schedule."""
+    sched = await db.lawn_schedules.find_one({"id": schedule_id}, {"_id": 0})
+    if not sched or sched["customer_id"] != user["id"]:
+        raise HTTPException(404, "Lawn maintenance schedule not found")
+    if sched.get("status") == "cancelled":
+        raise HTTPException(400, "This schedule has been cancelled")
+    can_post(user)
+    return await _spawn_job_from_lawn_schedule(sched, user)
+
+
+async def lawn_schedule_loop():
+    """Hourly background scheduler that spawns due Lawn Mowing maintenance visits automatically."""
+    await asyncio.sleep(45)
+    while True:
+        try:
+            today = now().date().isoformat()
+            due = await db.lawn_schedules.find({"status": "active"}, {"_id": 0}).to_list(500)
+            for sched in due:
+                next_dt = str(sched.get("next_run_date") or "")
+                if not next_dt or next_dt > today or sched.get("last_booked_date") == today:
+                    continue
+                cust = await db.users.find_one({"user_id": sched["customer_id"]}, {"_id": 0})
+                if not cust or cust.get("posting_paused"):
+                    continue
+                cust_user = {**cust, "id": cust["user_id"]}
+                try:
+                    await _spawn_job_from_lawn_schedule(sched, cust_user)
+                    logger.info("Auto-booked scheduled lawn maintenance %s for %s", sched["id"], cust["user_id"])
+                except Exception as exc:
+                    logger.warning("Scheduled lawn visit skipped for %s: %s", sched["id"], exc)
+        except Exception as exc:
+            logger.warning("lawn_schedule_loop error: %s", exc)
+        await asyncio.sleep(3600)
 
 
 async def add_unread(jobs: list[dict], user_id: str) -> list[dict]:
@@ -5852,6 +6080,7 @@ async def start_index_build():
     app.state.tasks = set()
     app.state.snow_task = asyncio.create_task(snow_loop())
     app.state.ai_surge_task = asyncio.create_task(ai_surge_loop())
+    app.state.lawn_schedule_task = asyncio.create_task(lawn_schedule_loop())
     app.state.index_task = asyncio.create_task(boot())
 
 
@@ -5860,6 +6089,7 @@ async def shutdown_db_client():
     app.state.index_task.cancel()
     app.state.snow_task.cancel()
     app.state.ai_surge_task.cancel()
+    app.state.lawn_schedule_task.cancel()
     with suppress(asyncio.CancelledError):
         await app.state.index_task
     closing = client.close()

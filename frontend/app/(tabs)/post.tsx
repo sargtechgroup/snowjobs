@@ -94,6 +94,9 @@ export default function PostScreen() {
   const [when, setWhen] = useState("ASAP");
   const [noteTags, setNoteTags] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
+  const [maintFreq, setMaintFreq] = useState<"none" | "weekly" | "biweekly" | "monthly">("none");
+  const [maintDay, setMaintDay] = useState<string>("Saturday");
+  const [maintTime, setMaintTime] = useState<string>("Morning (8 AM - 12 PM)");
   const [est, setEst] = useState<Estimate | null>(null);
   const [estLoading, setEstLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -140,9 +143,28 @@ export default function PostScreen() {
     const fullNotes = noteTags.length ? (notes.trim() ? `${noteTags.join(", ")} — ${notes.trim()}` : noteTags.join(", ")) : notes.trim();
     setSaving(true);
     try {
-      const job = await api<Job>("/jobs", { body: { service, sqft: sq, conditions: valid, dumping_items: validDumping, address, notes: fullNotes, scheduled_for: when } });
-      toast("Job posted! Contractors can see it now.", "success");
-      setAddress((user as any)?.home_address?.address || ""); setNotes(""); setNoteTags([]); setWhen("ASAP"); setConds([]); setDumping({});
+      const payload: Record<string, any> = {
+        service,
+        sqft: sq,
+        conditions: valid,
+        dumping_items: validDumping,
+        address,
+        notes: fullNotes,
+        scheduled_for: when,
+      };
+      if (service === "lawn" && maintFreq !== "none") {
+        payload.maintenance_frequency = maintFreq;
+        payload.maintenance_day = maintDay;
+        payload.maintenance_time = maintTime;
+      }
+      const job = await api<Job>("/jobs", { body: payload });
+      toast(
+        service === "lawn" && maintFreq !== "none"
+          ? "First mow posted & recurring lawn schedule activated!"
+          : "Job posted! Contractors can see it now.",
+        "success"
+      );
+      setAddress((user as any)?.home_address?.address || ""); setNotes(""); setNoteTags([]); setWhen("ASAP"); setConds([]); setDumping({}); setMaintFreq("none");
       router.push(`/job/${job.id}`);
     } catch (e: any) {
       toast(e.message, "error");
@@ -234,6 +256,74 @@ export default function PostScreen() {
             })}
           </View>
         </View>
+
+        {service === "lawn" ? (
+          <View style={[styles.breakdown, { borderColor: maintFreq !== "none" ? colors.brandPrimary : colors.border }]}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Ionicons name="calendar" size={18} color={colors.brandPrimary} />
+              <Text style={styles.label}>Scheduled Lawn Maintenance (Lawn Only)</Text>
+            </View>
+            <Text style={styles.hint}>
+              Keep your lawn cut on autopilot. Choose a recurring schedule or keep it as a one-time mow. Pause or cancel anytime in My Jobs.
+            </Text>
+            <View style={styles.condWrap}>
+              {([
+                { key: "none", label: "One-Time Mow" },
+                { key: "weekly", label: "Weekly" },
+                { key: "biweekly", label: "Every 2 Weeks" },
+                { key: "monthly", label: "Monthly" },
+              ] as const).map((opt) => {
+                const active = maintFreq === opt.key;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setMaintFreq(opt.key)}
+                    style={[styles.cond, active && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]}
+                  >
+                    <Text style={[styles.condText, active && { color: colors.onBrandPrimary }]}>{opt.label}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {maintFreq !== "none" ? (
+              <View style={{ gap: space.sm, marginTop: 4 }}>
+                <Text style={[styles.hint, { fontWeight: "700", color: colors.onSurface }]}>Preferred Day</Text>
+                <View style={styles.condWrap}>
+                  {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((d) => {
+                    const active = maintDay === d;
+                    return (
+                      <Pressable
+                        key={d}
+                        onPress={() => setMaintDay(d)}
+                        style={[styles.cond, { height: 32, paddingHorizontal: 10 }, active && { backgroundColor: colors.brandSecondary, borderColor: colors.brandPrimary }]}
+                      >
+                        <Text style={styles.condText}>{d.slice(0, 3)}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text style={[styles.hint, { fontWeight: "700", color: colors.onSurface }]}>Preferred Time Window</Text>
+                <View style={styles.condWrap}>
+                  {["Morning (8 AM - 12 PM)", "Afternoon (12 PM - 5 PM)", "Evening (5 PM - 8 PM)"].map((tw) => {
+                    const active = maintTime === tw;
+                    return (
+                      <Pressable
+                        key={tw}
+                        onPress={() => setMaintTime(tw)}
+                        style={[styles.cond, active && { backgroundColor: colors.brandSecondary, borderColor: colors.brandPrimary }]}
+                      >
+                        <Text style={styles.condText}>{tw}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+                <Text style={[styles.hint, { color: colors.brandPrimary }]}>
+                  First visit posts now; next {maintFreq === "weekly" ? "weekly" : maintFreq === "biweekly" ? "bi-weekly" : "monthly"} mow schedules automatically on {maintDay}s ({maintTime}).
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
 
         {DUMPING_ITEMS.some((d) => d.services.includes(service)) ? (
           <View style={styles.section}>

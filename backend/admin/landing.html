@@ -896,6 +896,38 @@
               </label>
             </div>
 
+            <div class="form-group" id="lawnMaintWrap" style="display:none;background:#F4F9F5;border:1px solid #CFE3D5;border-radius:12px;padding:12px;">
+              <label class="form-label" for="lawnMaintFreq">
+                <span>Scheduled Lawn Maintenance (Lawn Only)</span>
+                <span style="font-size:11px;color:var(--brand);font-weight:700;">Auto-Recurring</span>
+              </label>
+              <select id="lawnMaintFreq" onchange="onLawnMaintFreqChange()">
+                <option value="">One-Time Mow (No recurring schedule)</option>
+                <option value="weekly">Weekly Maintenance (Every 7 days)</option>
+                <option value="biweekly">Bi-Weekly Maintenance (Every 2 weeks)</option>
+                <option value="monthly">Monthly Maintenance (Every 4 weeks)</option>
+              </select>
+              <div id="lawnMaintOptions" style="display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
+                <select id="lawnMaintDay">
+                  <option value="Monday">Mondays</option>
+                  <option value="Tuesday">Tuesdays</option>
+                  <option value="Wednesday">Wednesdays</option>
+                  <option value="Thursday">Thursdays</option>
+                  <option value="Friday">Fridays</option>
+                  <option value="Saturday" selected>Saturdays</option>
+                  <option value="Sunday">Sundays</option>
+                </select>
+                <select id="lawnMaintTime">
+                  <option value="Morning (8 AM - 12 PM)">Morning (8 AM – 12 PM)</option>
+                  <option value="Afternoon (12 PM - 5 PM)">Afternoon (12 PM – 5 PM)</option>
+                  <option value="Evening (5 PM - 8 PM)">Evening (5 PM – 8 PM)</option>
+                </select>
+              </div>
+              <div id="lawnMaintHint" style="display:none;font-size:11.5px;color:#2F5233;margin-top:6px;">
+                First mow books now; future visits schedule automatically. Pause or cancel anytime in My Bookings.
+              </div>
+            </div>
+
             <div class="form-group">
               <div class="form-label">
                 <span>Preferred Date &amp; Time</span>
@@ -953,6 +985,10 @@
           </div>
         </div>
         <div id="myBookingsList" class="jobs-grid"></div>
+        <div id="myLawnSchedulesWrap" style="display:none;margin-top:24px;">
+          <h3 style="margin:0 0 12px 0;font-size:18px;color:var(--brand-dark);">Scheduled Lawn Maintenance Plans</h3>
+          <div id="myLawnSchedulesList" class="jobs-grid"></div>
+        </div>
       </div>
     </section>
 
@@ -1501,11 +1537,24 @@
       }
     }
 
+    window.onLawnMaintFreqChange = () => {
+      const freq = $("lawnMaintFreq")?.value || "";
+      if ($("lawnMaintOptions")) $("lawnMaintOptions").style.display = freq ? "grid" : "none";
+      if ($("lawnMaintHint")) $("lawnMaintHint").style.display = freq ? "block" : "none";
+    };
+
     function renderConditions() {
       if (!appState.pricing) return;
       const svc = $("svcSelect").value;
       const svcCfg = (appState.pricing.services || {})[svc];
       $("svcMinNote").textContent = svcCfg ? `From ${money(svcCfg.minimum)}` : "";
+      if ($("lawnMaintWrap")) {
+        $("lawnMaintWrap").style.display = svc === "lawn" ? "block" : "none";
+        if (svc !== "lawn" && $("lawnMaintFreq")) {
+          $("lawnMaintFreq").value = "";
+          onLawnMaintFreqChange();
+        }
+      }
       const conds = Object.entries(appState.pricing.conditions || {}).filter(([, c]) =>
         (c.services || []).includes(svc)
       );
@@ -2083,6 +2132,25 @@
           }).catch(() => {});
         }
         try {
+          const svcVal = $("svcSelect").value;
+          const maintFreq = svcVal === "lawn" ? ($("lawnMaintFreq")?.value || "") : "";
+          if (maintFreq) {
+            await api("/api/lawn-schedules", {
+              method: "POST",
+              body: JSON.stringify({
+                sqft: Math.max(50, Math.min(200000, parseInt($("sqftInput").value, 10) || 1200)),
+                conditions: [...appState.selectedConditions],
+                address,
+                lat: appState.selectedAddressCoords?.lat ?? null,
+                lng: appState.selectedAddressCoords?.lng ?? null,
+                notes: composedNotes(),
+                frequency: maintFreq,
+                day_of_week: $("lawnMaintDay")?.value || "Saturday",
+                time_window: $("lawnMaintTime")?.value || "Morning (8 AM - 12 PM)",
+                payment_method: "card",
+              }),
+            }).catch(() => {});
+          }
           const pp = await api("/api/payments/paypal/create-job-order", {
             method: "POST",
             body: JSON.stringify({
@@ -2154,6 +2222,9 @@
             scheduled_for: $("bookSchedule").value.trim(),
             notes: composedNotes(),
             payment_method: appState.payMethod,
+            maintenance_frequency: $("svcSelect").value === "lawn" && $("lawnMaintFreq")?.value ? $("lawnMaintFreq").value : null,
+            maintenance_day: $("svcSelect").value === "lawn" && $("lawnMaintFreq")?.value ? ($("lawnMaintDay")?.value || "Saturday") : null,
+            maintenance_time: $("svcSelect").value === "lawn" && $("lawnMaintFreq")?.value ? ($("lawnMaintTime")?.value || "Morning (8 AM - 12 PM)") : null,
           }),
         });
         msg.className = "msg-box ok";
@@ -2176,7 +2247,10 @@
     window.loadMyBookings = async (showToast = false) => {
       if (!appState.user) return;
       try {
-        const jobs = await api("/api/jobs/mine");
+        const [jobs, schedules] = await Promise.all([
+          api("/api/jobs/mine"),
+          api("/api/lawn-schedules/mine").catch(() => []),
+        ]);
         const wrap = $("myBookingsList");
         if (!jobs.length) {
           wrap.innerHTML = `<div class="job-card" style="grid-column:1/-1;text-align:center;color:var(--muted);">No bookings yet — use the Instant Estimate form above to schedule your first GroundWorkr pro!</div>`;
@@ -2205,9 +2279,63 @@
             </div>`;
           }).join("");
         }
+        const swrap = $("myLawnSchedulesWrap");
+        const slist = $("myLawnSchedulesList");
+        if (swrap && slist) {
+          if (schedules && schedules.length) {
+            swrap.style.display = "block";
+            slist.innerHTML = schedules.map((s) => {
+              const freqLabel = s.frequency === "weekly" ? "Weekly" : s.frequency === "biweekly" ? "Every 2 Weeks" : "Monthly";
+              const st = String(s.status || "active");
+              return `<div class="job-card">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <strong style="font-size:16px;color:var(--brand-dark);">Lawn Maintenance · ${esc(freqLabel)}</strong>
+                  <span class="badge badge-${st === "active" ? "completed" : st === "paused" ? "assigned" : "cancelled"}">${esc(st)}</span>
+                </div>
+                <div style="font-size:13px;color:var(--muted);">${esc(s.address)}</div>
+                <div style="font-size:13px;">${esc(s.day_of_week)}s · ${esc(s.time_window)} · ${Number(s.sqft || 0).toLocaleString()} sq ft</div>
+                <div style="display:flex;justify-content:space-between;font-size:13px;">
+                  <span>Next visit: <strong>${esc(s.next_run_date || "—")}</strong></span>
+                  <strong style="color:var(--brand);font-size:15px;">${money(s.estimated_price)} / visit</strong>
+                </div>
+                ${st !== "cancelled" ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">
+                  <button class="btn btn-primary btn-sm" onclick="runLawnScheduleNow('${esc(s.id)}')">Book Next Now</button>
+                  <button class="btn btn-outline btn-sm" onclick="updateLawnSchedule('${esc(s.id)}', '${st === "active" ? "paused" : "active"}')">${st === "active" ? "Pause" : "Resume"}</button>
+                  <button class="btn btn-danger btn-sm" onclick="updateLawnSchedule('${esc(s.id)}', 'cancelled')">Cancel Plan</button>
+                </div>` : ""}
+              </div>`;
+            }).join("");
+          } else {
+            swrap.style.display = "none";
+            slist.innerHTML = "";
+          }
+        }
         if (showToast) toast("Bookings refreshed");
       } catch (err) {
         if (showToast) toast(err.message, true);
+      }
+    };
+
+    window.updateLawnSchedule = async (id, status) => {
+      try {
+        await api(`/api/lawn-schedules/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status }),
+        });
+        toast(status === "paused" ? "Lawn schedule paused" : status === "active" ? "Lawn schedule resumed" : "Lawn schedule cancelled");
+        await loadMyBookings();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+
+    window.runLawnScheduleNow = async (id) => {
+      try {
+        await api(`/api/lawn-schedules/${encodeURIComponent(id)}/run-now`, { method: "POST", body: "{}" });
+        toast("Next scheduled lawn visit booked!");
+        await loadMyBookings();
+      } catch (err) {
+        toast(err.message, true);
       }
     };
 

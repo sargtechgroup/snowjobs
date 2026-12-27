@@ -4,7 +4,7 @@ import Ionicons from "@react-native-vector-icons/ionicons";
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, Job } from "@/src/api";
+import { api, Job, money } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { ChipRow } from "@/src/components/Chips";
 import { Header } from "@/src/components/Header";
@@ -14,7 +14,19 @@ import { font, space } from "@/src/fonts";
 import { usesNativeTabs } from "@/src/navigation";
 import { useTheme } from "@/src/theme";
 
-type Filter = "active" | "past";
+type Filter = "active" | "scheduled" | "past";
+type LawnSchedule = {
+  id: string;
+  address: string;
+  sqft: number;
+  frequency: "weekly" | "biweekly" | "monthly";
+  day_of_week: string;
+  time_window: string;
+  estimated_price: number;
+  status: "active" | "paused" | "cancelled";
+  next_run_date: string;
+  visits_created?: number;
+};
 const ACTIVE = ["open", "accepted", "in_progress"];
 
 export default function JobsScreen() {
@@ -24,6 +36,8 @@ export default function JobsScreen() {
   const router = useRouter();
   const isPro = user?.role === "contractor";
   const [jobs, setJobs] = useState<Job[] | null>(null);
+  const [schedules, setSchedules] = useState<LawnSchedule[]>([]);
+  const [schedBusyId, setSchedBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [filter, setFilter] = useState<Filter>("active");
@@ -33,12 +47,44 @@ export default function JobsScreen() {
 
   const load = useCallback(async () => {
     try {
-      setJobs(await api<Job[]>("/jobs/mine"));
+      const [jList, sList] = await Promise.all([
+        api<Job[]>("/jobs/mine"),
+        !isPro ? api<LawnSchedule[]>("/lawn-schedules/mine").catch(() => []) : Promise.resolve([]),
+      ]);
+      setJobs(jList);
+      setSchedules(sList);
       setError(null);
     } catch (e: any) {
       setError(e.message);
     }
-  }, []);
+  }, [isPro]);
+
+  const updateScheduleStatus = async (id: string, status: "active" | "paused" | "cancelled") => {
+    setSchedBusyId(id);
+    try {
+      await api(`/lawn-schedules/${id}`, { method: "PATCH", body: { status } });
+      toast(status === "paused" ? "Lawn schedule paused" : status === "active" ? "Lawn schedule resumed" : "Lawn schedule cancelled", "success");
+      await load();
+    } catch (e: any) {
+      toast(e.message, "error");
+    } finally {
+      setSchedBusyId(null);
+    }
+  };
+
+  const runScheduleNow = async (id: string) => {
+    setSchedBusyId(id);
+    try {
+      const next = await api<Job>(`/lawn-schedules/${id}/run-now`, { body: {} });
+      toast("Next lawn mow booked!", "success");
+      await load();
+      router.push(`/job/${next.id}`);
+    } catch (e: any) {
+      toast(e.message, "error");
+    } finally {
+      setSchedBusyId(null);
+    }
+  };
 
   useFocusEffect(useCallback(() => {
     load();
@@ -72,7 +118,15 @@ export default function JobsScreen() {
           testPrefix="jobs-filter"
           value={filter}
           onChange={setFilter}
-          items={[{ key: "active", label: "Active" }, { key: "past", label: "Past" }]}
+          items={
+            isPro
+              ? [{ key: "active", label: "Active" }, { key: "past", label: "Past" }]
+              : [
+                  { key: "active", label: "Active" },
+                  { key: "scheduled", label: `Lawn Plans (${schedules.filter((s) => s.status !== "cancelled").length})` },
+                  { key: "past", label: "Past" },
+                ]
+          }
         />
       </Header>
       {!isPro && snow ? (
@@ -94,6 +148,71 @@ export default function JobsScreen() {
           <Text style={{ fontFamily: font.medium, color: colors.onSurface }}>{error}</Text>
           <Button testID="jobs-retry-button" title="Retry" onPress={load} />
         </Centered>
+      ) : filter === "scheduled" && !isPro ? (
+        <FlatList
+          data={schedules}
+          keyExtractor={(s) => s.id}
+          contentContainerStyle={{ padding: space.lg, gap: space.md, paddingBottom: bottomChrome + space.xl, flexGrow: 1 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} tintColor={colors.brandPrimary} />}
+          renderItem={({ item }) => {
+            const freqLabel = item.frequency === "weekly" ? "Weekly" : item.frequency === "biweekly" ? "Every 2 Weeks" : "Monthly";
+            const busyItem = schedBusyId === item.id;
+            return (
+              <View style={{ backgroundColor: colors.surfaceSecondary, borderRadius: 16, padding: space.lg, borderWidth: 1, borderColor: item.status === "active" ? colors.brandPrimary : colors.border, gap: space.sm }}>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <Ionicons name="leaf" size={18} color={colors.brandPrimary} />
+                    <Text style={{ fontFamily: font.bold, fontSize: 16, color: colors.onSurface }}>Lawn Maintenance · {freqLabel}</Text>
+                  </View>
+                  <Text style={{ fontFamily: font.bold, fontSize: 12, color: item.status === "active" ? colors.brandPrimary : colors.muted, textTransform: "uppercase" }}>
+                    {item.status}
+                  </Text>
+                </View>
+                <Text style={{ fontFamily: font.medium, fontSize: 13, color: colors.muted }}>{item.address}</Text>
+                <Text style={{ fontFamily: font.semibold, fontSize: 13, color: colors.onSurface }}>
+                  {item.day_of_week}s · {item.time_window} · {Number(item.sqft || 0).toLocaleString()} sq ft
+                </Text>
+                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+                  <Text style={{ fontFamily: font.medium, fontSize: 12, color: colors.muted }}>Next visit: {item.next_run_date}</Text>
+                  <Text style={{ fontFamily: font.extrabold, fontSize: 16, color: colors.brandPrimary }}>{money(item.estimated_price)} / visit</Text>
+                </View>
+                {item.status !== "cancelled" ? (
+                  <View style={{ flexDirection: "row", gap: space.sm, marginTop: 4, flexWrap: "wrap" }}>
+                    <Pressable
+                      disabled={busyItem}
+                      onPress={() => runScheduleNow(item.id)}
+                      style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, backgroundColor: colors.brandPrimary }}
+                    >
+                      <Text style={{ fontFamily: font.bold, fontSize: 12, color: colors.onBrandPrimary }}>{busyItem ? "Working…" : "Book Next Now"}</Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={busyItem}
+                      onPress={() => updateScheduleStatus(item.id, item.status === "active" ? "paused" : "active")}
+                      style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }}
+                    >
+                      <Text style={{ fontFamily: font.bold, fontSize: 12, color: colors.onSurface }}>{item.status === "active" ? "Pause" : "Resume"}</Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={busyItem}
+                      onPress={() => updateScheduleStatus(item.id, "cancelled")}
+                      style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1, borderColor: colors.error }}
+                    >
+                      <Text style={{ fontFamily: font.bold, fontSize: 12, color: colors.error }}>Cancel</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </View>
+            );
+          }}
+          ListEmptyComponent={
+            <EmptyState
+              icon="calendar-outline"
+              title="No lawn schedules yet"
+              body="Select Lawn on Post a Job and choose Weekly, Every 2 Weeks, or Monthly to put lawn care on autopilot."
+              action={<Button title="Schedule Lawn Care" onPress={() => router.push("/post")} />}
+            />
+          }
+        />
       ) : (
         <FlatList
           data={list}

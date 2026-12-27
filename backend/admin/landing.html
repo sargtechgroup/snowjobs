@@ -1174,6 +1174,28 @@
     </div>
   </footer>
 
+  <!-- 18+ & Terms Acceptance Modal (for Google / legacy accounts) -->
+  <div id="termsGateModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:440px;">
+      <div class="brand" style="font-size:17px;">
+        <img src="/logo.png" alt="GroundWorkr" style="width:30px;height:30px;border-radius:8px;" />
+        <span>One Quick Step</span>
+      </div>
+      <h2 style="font-size:20px;font-weight:800;margin-top:12px;">Confirm 18+ &amp; Terms</h2>
+      <p style="font-size:13px;color:var(--muted);margin-top:6px;">
+        To comply with Canadian consumer protection &amp; privacy laws (PIPEDA / Law 25), please confirm you are 18+ and accept the GroundWorkr Terms &amp; Conditions.
+      </p>
+      <div style="display:flex;align-items:flex-start;gap:8px;margin:16px 0;font-size:13px;">
+        <input id="gateTermsCheck" type="checkbox" style="width:auto;margin-top:3px;" />
+        <label for="gateTermsCheck">
+          I confirm I am at least 18 years old and agree to the GroundWorkr
+          <a href="/terms" target="_blank" style="color:var(--brand);font-weight:700;">Terms &amp; Conditions</a>.
+        </label>
+      </div>
+      <button id="gateTermsBtn" class="btn btn-primary btn-lg btn-block" type="button" onclick="confirmGateTerms()">Confirm &amp; Continue</button>
+    </div>
+  </div>
+
   <!-- Modern Add Credits Modal (1 Credit = $1.00 · Never Expire) -->
   <div id="creditsModal" class="modal-backdrop">
     <div class="modal-card" style="max-width:480px;">
@@ -1583,6 +1605,9 @@
         syncAuthUI();
         refreshEstimate();
         loadMyBookings();
+        if (me && me.terms_accepted === false) {
+          $("termsGateModal").classList.add("open");
+        }
       } catch {
         appState.user = null;
         syncAuthUI();
@@ -1597,6 +1622,21 @@
         appState.wallet = { balance: 0, held: 0, provider: "revenuecat" };
       }
     }
+
+    window.confirmGateTerms = async () => {
+      if (!$("gateTermsCheck").checked) return toast("Please check the box to confirm 18+ and accept Terms.", true);
+      $("gateTermsBtn").disabled = true;
+      try {
+        await api("/api/profile/me/accept-terms", { method: "POST", body: JSON.stringify({ age_confirmed: true, terms_accepted: true }) });
+        if (appState.user) appState.user.terms_accepted = true;
+        $("termsGateModal").classList.remove("open");
+        toast("Terms accepted — thank you!");
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        $("gateTermsBtn").disabled = false;
+      }
+    };
 
     window.selectPayMethod = (method) => {
       appState.payMethod = method === "credits" ? "credits" : "card";

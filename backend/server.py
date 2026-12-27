@@ -357,6 +357,7 @@ def public_user(u: dict) -> dict:
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "is_owner": bool(u.get("is_owner")),
         "is_staff": bool(u.get("is_staff")),
+        "terms_accepted": bool(u.get("terms_accepted_at") and u.get("age_confirmed")),
         "is_insured": bool((u.get("vetting") or {}).get("coi_photo")),
         "vetting_rejection_reason": (u.get("vetting") or {}).get("rejection_reason"),
         "vetting_phone": (u.get("vetting") or {}).get("phone"),
@@ -967,6 +968,31 @@ async def update_my_profile(body: SelfProfilePatchIn, user=Depends(current_user)
     updates["updated_at"] = now().isoformat()
     await db.users.update_one({"user_id": user["id"]}, {"$set": updates})
     return await get_my_profile(user)
+
+
+class AcceptTermsIn(BaseModel):
+    age_confirmed: bool = True
+    terms_accepted: bool = True
+
+
+@api.post("/profile/me/accept-terms")
+async def accept_terms_me(body: AcceptTermsIn, request: Request, user=Depends(current_user)):
+    """Record 18+ confirmation and Terms & Conditions acceptance audit trail for Google / legacy accounts."""
+    if not (body.age_confirmed and body.terms_accepted):
+        raise HTTPException(400, "You must confirm you are 18+ and accept the Terms & Conditions")
+    ts = now().isoformat()
+    ip = _client_ip(request)
+    await db.users.update_one(
+        {"user_id": user["id"]},
+        {"$set": {
+            "age_confirmed": True,
+            "terms_accepted_at": ts,
+            "terms_version": "2026-12-26",
+            "terms_accepted_ip": ip,
+            "updated_at": ts,
+        }},
+    )
+    return {"ok": True, "terms_accepted_at": ts, "terms_version": "2026-12-26"}
 
 
 @api.get("/profile/me/export")
@@ -4366,6 +4392,7 @@ async def owner_dashboard(user=Depends(current_user)):
         "role": u.get("role") or "customer",
         "is_owner": bool(u.get("is_owner")),
         "is_staff": bool(u.get("is_staff")),
+        "terms_accepted": bool(u.get("terms_accepted_at") and u.get("age_confirmed")),
         "vetting_status": u.get("vetting_status"),
         "posting_paused": bool(u.get("posting_paused")),
         "rating": u.get("rating", 5.0),
@@ -4809,12 +4836,19 @@ async def owner_security_compliance(request: Request, user=Depends(current_user)
     )
 
     # 12) Canadian Business & GST/HST Registration Checklist
-    add_comp(
-        "canada_gst", "Canada", "CRA Business Number, GST/HST & Provincial Tax Checklist",
-        "warn",
-        "Operational filing checklist for SargTech Group launching in Canada.",
-        "1) Register a CRA Business Number (BN). 2) Register for GST/HST once gross taxable revenue exceeds $30,000 CAD over 4 quarters (and PST/QST if operating in BC/SK/MB/QC). 3) Display your GST/HST number on receipts once registered.",
-    )
+    gst_num = (os.environ.get("CANADA_GST_HST_NUMBER") or "").strip()
+    small_sup = (os.environ.get("CANADA_SMALL_SUPPLIER") or "").strip().lower() == "true"
+    if gst_num:
+        add_comp("canada_gst", "Canada", "CRA Business Number, GST/HST & Provincial Tax Status", "pass", f"CRA GST/HST Number configured ({gst_num[:4]}****) for Canadian receipts & filings.", "")
+    elif small_sup:
+        add_comp("canada_gst", "Canada", "CRA Business Number, GST/HST & Provincial Tax Status", "pass", "Operating under CRA Small Supplier threshold (< $30,000 CAD over 4 quarters — GST/HST registration not yet required).", "Register for GST/HST & set CANADA_GST_HST_NUMBER in Azure once gross taxable revenue exceeds $30,000 CAD.")
+    else:
+        add_comp(
+            "canada_gst", "Canada", "CRA Business Number, GST/HST & Provincial Tax Checklist",
+            "warn",
+            "Neither CANADA_GST_HST_NUMBER nor CANADA_SMALL_SUPPLIER=true is set in Azure.",
+            "Set CANADA_SMALL_SUPPLIER=true if under $30,000 CAD/yr, or set CANADA_GST_HST_NUMBER to your registered CRA GST/HST number.",
+        )
 
     def _score(items):
         if not items:

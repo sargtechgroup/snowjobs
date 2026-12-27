@@ -917,7 +917,7 @@
             <p id="clientMetaSub" style="font-size:13px;color:var(--muted);margin-top:4px;"></p>
           </div>
           <div style="display:flex;gap:10px;">
-            <button id="manageCardBtn" class="btn btn-outline btn-sm" onclick="openCreditsTopup()">+ Add RevenueCat Credits</button>
+            <button id="manageCardBtn" class="btn btn-outline btn-sm" onclick="openCreditsTopup()">+ Add Credits</button>
             <button class="btn btn-primary btn-sm" onclick="loadMyBookings(true)">Refresh Bookings</button>
           </div>
         </div>
@@ -1173,6 +1173,54 @@
       </div>
     </div>
   </footer>
+
+  <!-- Cancel Booking Confirmation Modal -->
+  <div id="cancelJobModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:440px;">
+      <button class="modal-close" onclick="closeCancelModal()" aria-label="Close">&times;</button>
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+        <div style="width:40px;height:40px;border-radius:12px;background:var(--error-bg);color:var(--error);display:grid;place-items:center;flex-shrink:0;">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+        </div>
+        <div>
+          <h2 style="font-size:19px;font-weight:800;margin:0;">Cancel This Booking?</h2>
+          <div id="cancelJobSub" style="font-size:12.5px;color:var(--muted);"></div>
+        </div>
+      </div>
+      <div style="background:#F5FAF6;border:1px solid var(--brand-tint);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--brand-dark);margin:14px 0;">
+        <strong>Refund Protection:</strong> Open bookings and cancellations within <strong>30 minutes</strong> of contractor acceptance receive a <strong>100% full refund / release</strong>. Cancellations after 30 minutes receive a <strong>75% refund</strong>.
+      </div>
+      <div style="display:flex;gap:10px;margin-top:16px;">
+        <button type="button" class="btn btn-outline btn-block" onclick="closeCancelModal()">Keep Booking</button>
+        <button id="confirmCancelBtn" type="button" class="btn btn-danger btn-block" style="background:var(--error);color:#fff;border-color:var(--error);" onclick="confirmCancelJob()">Yes, Cancel Booking</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Post-Completion Tip Modal -->
+  <div id="tipJobModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:420px;">
+      <button class="modal-close" onclick="closeTipModal()" aria-label="Close">&times;</button>
+      <div class="brand" style="font-size:17px;">
+        <img src="/logo.png" alt="GroundWorkr" style="width:30px;height:30px;border-radius:8px;" />
+        <span>Add a Contractor Tip</span>
+      </div>
+      <p style="font-size:13px;color:var(--muted);margin-top:8px;">
+        100% of your tip goes directly to your contractor as a separate post-completion charge.
+      </p>
+      <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:14px 0;">
+        <button type="button" class="btn btn-outline btn-sm" onclick="$('tipAmountInput').value='5'">$5</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="$('tipAmountInput').value='10'">$10</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="$('tipAmountInput').value='15'">$15</button>
+        <button type="button" class="btn btn-outline btn-sm" onclick="$('tipAmountInput').value='20'">$20</button>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="tipAmountInput">Tip Amount ($ CAD)</label>
+        <input id="tipAmountInput" type="number" min="1" max="500" step="1" value="10" />
+      </div>
+      <button id="confirmTipBtn" type="button" class="btn btn-primary btn-lg btn-block" onclick="confirmTipJob()">Send Tip</button>
+    </div>
+  </div>
 
   <!-- 18+ & Terms Acceptance Modal (for Google / legacy accounts) -->
   <div id="termsGateModal" class="modal-backdrop">
@@ -1974,7 +2022,7 @@
               <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:4px;">
                 ${canReceipt ? `<a class="btn btn-outline btn-sm" href="/api/jobs/${esc(j.id)}/receipt/html" target="_blank">View Receipt</a>` : ""}
                 ${canReceipt && !j.tip_amount ? `<button class="btn btn-primary btn-sm" onclick="tipJob('${esc(j.id)}')">Add Tip</button>` : ""}
-                ${canCancel ? `<button class="btn btn-danger btn-sm" onclick="cancelJob('${esc(j.id)}')">Cancel</button>` : ""}
+                ${canCancel ? `<button class="btn btn-danger btn-sm" onclick="cancelJob('${esc(j.id)}', '${esc(j.service_label || j.service)}', '${esc(j.address || "")}', ${Number(j.price || 0)})">Cancel</button>` : ""}
               </div>
             </div>`;
           }).join("");
@@ -1985,29 +2033,67 @@
       }
     };
 
-    window.cancelJob = async (jobId) => {
-      if (!confirm("Cancel this booking? Open jobs & cancellations within 30 mins of acceptance receive a full 100% refund.")) return;
+    let _pendingCancelJobId = "";
+    window.cancelJob = (jobId, svcLabel = "", addr = "", price = 0) => {
+      _pendingCancelJobId = jobId;
+      const parts = [svcLabel, price ? money(price) + " CAD" : "", addr].filter(Boolean);
+      $("cancelJobSub").textContent = parts.join(" · ");
+      $("cancelJobModal").classList.add("open");
+    };
+    window.closeCancelModal = () => {
+      _pendingCancelJobId = "";
+      $("cancelJobModal").classList.remove("open");
+    };
+    window.confirmCancelJob = async () => {
+      if (!_pendingCancelJobId) return;
+      const btn = $("confirmCancelBtn");
+      btn.disabled = true;
+      btn.textContent = "Cancelling...";
       try {
-        await api(`/api/jobs/${jobId}/cancel`, { method: "POST" });
-        toast("Booking cancelled");
+        await api(`/api/jobs/${_pendingCancelJobId}/cancel`, { method: "POST" });
+        closeCancelModal();
+        toast("Booking cancelled & refund/release processed.");
         await loadWallet();
         syncAuthUI();
         loadMyBookings();
-      } catch (err) { toast(err.message, true); }
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Yes, Cancel Booking";
+      }
     };
 
-    window.tipJob = async (jobId) => {
-      const amt = prompt("Enter tip amount in dollars (100% goes to your contractor):", "10");
-      if (!amt) return;
-      const num = parseFloat(amt);
+    let _pendingTipJobId = "";
+    window.tipJob = (jobId) => {
+      _pendingTipJobId = jobId;
+      $("tipAmountInput").value = "10";
+      $("tipJobModal").classList.add("open");
+    };
+    window.closeTipModal = () => {
+      _pendingTipJobId = "";
+      $("tipJobModal").classList.remove("open");
+    };
+    window.confirmTipJob = async () => {
+      if (!_pendingTipJobId) return;
+      const num = parseFloat($("tipAmountInput").value);
       if (!num || num <= 0) return toast("Enter a valid tip amount", true);
+      const btn = $("confirmTipBtn");
+      btn.disabled = true;
+      btn.textContent = "Sending Tip...";
       try {
-        await api(`/api/jobs/${jobId}/tip`, { method: "POST", body: JSON.stringify({ amount: num }) });
+        await api(`/api/jobs/${_pendingTipJobId}/tip`, { method: "POST", body: JSON.stringify({ amount: num }) });
+        closeTipModal();
         toast(`Thank you! ${money(num)} tip sent to your contractor.`);
         await loadWallet();
         syncAuthUI();
         loadMyBookings();
-      } catch (err) { toast(err.message, true); }
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Send Tip";
+      }
     };
 
     // Auth Modal Controls

@@ -184,7 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signIn = async (role: Role) => {
     setError(null);
     await storage.setItem("pending_role", role);
-    const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("");
+    const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("auth-callback");
     const authUrl = `${BACKEND}/api/auth/google/start?return_uri=${encodeURIComponent(redirectUrl)}`;
     if (Platform.OS === "web") {
       if (window.self === window.top) {
@@ -200,10 +200,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       captured = url;
     });
     try {
-      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl);
-      const url = (result.type === "success" ? result.url : null) || captured || (await Linking.getInitialURL());
+      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl, {
+        preferEphemeralSession: false,
+      });
+      const url = (result.type === "success" ? result.url : null) || captured;
       const sid = extractSessionId(url);
-      if (sid) await exchange(sid);
+      if (sid) {
+        await exchange(sid);
+      } else if (result.type === "dismiss" || result.type === "cancel") {
+        // User closed the browser before finishing
+      } else {
+        setError("Google sign-in didn't return a session. Please try again.");
+      }
+    } catch (e: any) {
+      setError(e?.message || "Could not open Google sign-in.");
     } finally {
       sub.remove();
     }

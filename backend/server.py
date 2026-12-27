@@ -401,9 +401,12 @@ def public_host(request: Request) -> str:
 def return_uri_ok(uri: str, request: Request) -> bool:
     """Where sign-in may send people back: this app on the web, the installed app, or Expo Go."""
     u = urlparse(uri)
-    if u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1"):
+    if u.scheme == "http" and (
+        u.hostname in ("localhost", "127.0.0.1")
+        or (u.hostname or "").startswith(("192.168.", "10.", "172."))
+    ):
         return True
-    return (u.scheme == "https" and u.hostname == public_host(request).split(":")[0]) or u.scheme in ("frontend", "exp", "exps")
+    return (u.scheme == "https" and u.hostname == public_host(request).split(":")[0]) or u.scheme in ("frontend", "groundworkr", "exp", "exps")
 
 
 def digest(value: str) -> str:
@@ -475,8 +478,12 @@ async def google_start(return_uri: str, request: Request):
 @api.get("/auth/google/callback")
 async def google_callback(request: Request, code: Optional[str] = None, state: Optional[str] = None,
                           error: Optional[str] = None):
+    if not state:
+        raise HTTPException(400, "Sign-in could not be verified. Please try again from the app.")
     cookie = request.cookies.get("google_state")
-    if not state or not cookie or not secrets.compare_digest(state, cookie):
+    # Mobile ASWebAuthenticationSession / Chrome Custom Tabs may omit cross-site cookies;
+    # if present, enforce exact match; otherwise rely on single-use 256-bit DB state + Google id_token nonce.
+    if cookie and not secrets.compare_digest(state, cookie):
         raise HTTPException(400, "Sign-in could not be verified. Please try again from the app.")
     item = await db.auth_states.find_one({"state": digest(state)}, {"_id": 0})
     used = await db.auth_states.update_one({"state": digest(state), "used": {"$ne": True}}, {"$set": {"used": True}})

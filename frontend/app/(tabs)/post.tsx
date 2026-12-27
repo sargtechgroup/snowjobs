@@ -58,6 +58,17 @@ const DUMPING_ITEMS: { key: string; label: string; fee: number; services: Servic
   { key: "green_waste", label: "Yard / Brush / Tree Waste Dumping (load)", fee: 20, services: ["yard", "junk"] },
 ];
 const PRESETS = [500, 1000, 2500, 5000];
+const NOTE_CHIPS = [
+  "Sidewalk",
+  "Driveway",
+  "Walkway",
+  "Front Steps",
+  "Back Yard",
+  "Side Gate Unlocked",
+  "Dog in Yard",
+  "Garage / Alley",
+];
+const TIME_SLOTS = ["ASAP", "Today 9:00 AM", "Today 1:00 PM", "Today 5:00 PM", "Tomorrow 8:00 AM", "Tomorrow 12:00 PM"];
 
 export default function PostScreen() {
   const styles = useStyles();
@@ -70,8 +81,18 @@ export default function PostScreen() {
   const [sqft, setSqft] = useState("1000");
   const [conds, setConds] = useState<string[]>([]);
   const [dumping, setDumping] = useState<Record<string, number>>({});
-  const [address, setAddress] = useState("");
-  const [when, setWhen] = useState("");
+  const savedAddrOptions = useMemo(() => {
+    const list: { key: string; label: string; address: string }[] = [];
+    const u: any = user;
+    if (u?.home_address?.address) list.push({ key: "home", label: `Home · ${u.home_address.address}`, address: u.home_address.address });
+    for (const a of (u?.saved_addresses || []) as any[]) {
+      if (a?.address) list.push({ key: a.id || a.address, label: `${a.label || "Service"} · ${a.address}`, address: a.address });
+    }
+    return list;
+  }, [user]);
+  const [address, setAddress] = useState((user as any)?.home_address?.address || "");
+  const [when, setWhen] = useState("ASAP");
+  const [noteTags, setNoteTags] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
   const [est, setEst] = useState<Estimate | null>(null);
   const [estLoading, setEstLoading] = useState(false);
@@ -103,6 +124,7 @@ export default function PostScreen() {
   }, [service, sq, valid, validDumping]);
 
   const toggle = (k: string) => setConds((c) => (c.includes(k) ? c.filter((x) => x !== k) : [...c, k]));
+  const toggleNoteTag = (tag: string) => setNoteTags((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
   const stepDumping = (k: string, delta: number) =>
     setDumping((prev) => {
       const next = Math.max(0, Math.min(25, (prev[k] || 0) + delta));
@@ -115,11 +137,12 @@ export default function PostScreen() {
   const submit = async () => {
     if (address.trim().length < 3) return toast("Add the job address", "error");
     if (sq < 50) return toast("Area must be at least 50 sq ft", "error");
+    const fullNotes = noteTags.length ? (notes.trim() ? `${noteTags.join(", ")} — ${notes.trim()}` : noteTags.join(", ")) : notes.trim();
     setSaving(true);
     try {
-      const job = await api<Job>("/jobs", { body: { service, sqft: sq, conditions: valid, dumping_items: validDumping, address, notes, scheduled_for: when } });
+      const job = await api<Job>("/jobs", { body: { service, sqft: sq, conditions: valid, dumping_items: validDumping, address, notes: fullNotes, scheduled_for: when } });
       toast("Job posted! Contractors can see it now.", "success");
-      setAddress(""); setNotes(""); setWhen(""); setConds([]); setDumping({});
+      setAddress((user as any)?.home_address?.address || ""); setNotes(""); setNoteTags([]); setWhen("ASAP"); setConds([]); setDumping({});
       router.push(`/job/${job.id}`);
     } catch (e: any) {
       toast(e.message, "error");
@@ -253,12 +276,52 @@ export default function PostScreen() {
         ) : null}
 
         <View style={styles.section}>
-          <Text style={styles.label}>Address</Text>
-          <TextInput testID="address-input" value={address} onChangeText={setAddress} placeholder="123 Maple St, Toronto, ON" placeholderTextColor={colors.muted} style={styles.field} />
-          <Text style={styles.label}>When (optional)</Text>
-          <TextInput testID="when-input" value={when} onChangeText={setWhen} placeholder="e.g. Tomorrow before 8am" placeholderTextColor={colors.muted} style={styles.field} />
-          <Text style={styles.label}>Notes (optional)</Text>
-          <TextInput testID="notes-input" value={notes} onChangeText={setNotes} placeholder="Gate code, where to pile snow, pets…" placeholderTextColor={colors.muted} style={[styles.field, { height: 96, textAlignVertical: "top", paddingTop: space.md }]} multiline />
+          <Text style={styles.label}>Service Address</Text>
+          {savedAddrOptions.length > 0 ? (
+            <View style={{ gap: 6, marginBottom: 6 }}>
+              {savedAddrOptions.map((opt) => {
+                const active = address === opt.address;
+                return (
+                  <Pressable
+                    key={opt.key}
+                    onPress={() => setAddress(opt.address)}
+                    style={[styles.cond, { justifyContent: "space-between", width: "100%" }, active && { backgroundColor: colors.brandSecondary, borderColor: colors.brandPrimary }]}
+                  >
+                    <Text style={[styles.condText, { flex: 1 }]} numberOfLines={1}>{opt.label}</Text>
+                    <Ionicons name={active ? "checkmark-circle" : "ellipse-outline"} size={16} color={colors.brandPrimary} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : null}
+          <TextInput testID="address-input" value={address} onChangeText={setAddress} placeholder="123 Maple St, Edmonton, AB" placeholderTextColor={colors.muted} style={styles.field} />
+
+          <Text style={styles.label}>Preferred Date &amp; Time</Text>
+          <View style={styles.condWrap}>
+            {TIME_SLOTS.map((slot) => {
+              const sel = when === slot;
+              return (
+                <Pressable key={slot} onPress={() => setWhen(slot)} style={[styles.cond, sel && { backgroundColor: colors.brandSecondary, borderColor: colors.brandPrimary }]}>
+                  <Text style={styles.condText}>{slot}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <TextInput testID="when-input" value={when} onChangeText={setWhen} placeholder="Or type custom date & time…" placeholderTextColor={colors.muted} style={styles.field} />
+
+          <Text style={styles.label}>Areas &amp; Notes (Tap to add)</Text>
+          <View style={styles.condWrap}>
+            {NOTE_CHIPS.map((tag) => {
+              const sel = noteTags.includes(tag);
+              return (
+                <Pressable key={tag} onPress={() => toggleNoteTag(tag)} style={[styles.cond, sel && { backgroundColor: colors.brandSecondary, borderColor: colors.brandPrimary }]}>
+                  <Ionicons name={sel ? "checkmark-circle" : "add-circle-outline"} size={15} color={colors.brandPrimary} />
+                  <Text style={styles.condText}>{tag}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+          <TextInput testID="notes-input" value={notes} onChangeText={setNotes} placeholder="Gate code, where to pile snow, extra details…" placeholderTextColor={colors.muted} style={[styles.field, { height: 88, textAlignVertical: "top", paddingTop: space.md }]} multiline />
         </View>
 
         {est ? (

@@ -362,6 +362,8 @@ def public_user(u: dict) -> dict:
         "is_owner": bool(u.get("is_owner")),
         "is_staff": bool(u.get("is_staff")),
         "terms_accepted": bool(u.get("terms_accepted_at") and u.get("age_confirmed")),
+        "home_address": u.get("home_address"),
+        "saved_addresses": list(u.get("saved_addresses") or []),
         "is_insured": bool((u.get("vetting") or {}).get("coi_photo")),
         "vetting_rejection_reason": (u.get("vetting") or {}).get("rejection_reason"),
         "vetting_phone": (u.get("vetting") or {}).get("phone"),
@@ -881,10 +883,18 @@ async def me(user=Depends(current_user)):
     return public_user(user)
 
 
+class SavedAddressIn(BaseModel):
+    label: str = Field("Service Address", min_length=1, max_length=60)
+    address: str = Field(..., min_length=3, max_length=220)
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
 class SelfProfilePatchIn(BaseModel):
     name: Optional[str] = Field(None, min_length=2, max_length=80)
     phone: Optional[str] = Field(None, max_length=40)
     equipment: Optional[List[str]] = None
+    home_address: Optional[SavedAddressIn] = None
 
 
 @api.get("/profile/me")
@@ -930,6 +940,8 @@ async def get_my_profile(user=Depends(current_user)):
             "email": fresh.get("email") or "",
             "role": fresh.get("role") or "customer",
             "phone": fresh.get("phone") or vet.get("phone") or "",
+            "home_address": fresh.get("home_address"),
+            "saved_addresses": list(fresh.get("saved_addresses") or []),
             "is_premium": bool(fresh.get("is_premium")),
             "created_at": fresh.get("created_at"),
             "terms_accepted_at": fresh.get("terms_accepted_at"),
@@ -985,10 +997,43 @@ async def update_my_profile(body: SelfProfilePatchIn, user=Depends(current_user)
     if body.equipment is not None:
         clean_eq = [e for e in body.equipment if e in EQUIPMENT_KEYS]
         updates["equipment"] = sorted(set(clean_eq))
+    if body.home_address is not None:
+        ha = body.home_address.model_dump()
+        ha["label"] = (ha.get("label") or "Home").strip() or "Home"
+        ha["address"] = ha["address"].strip()
+        updates["home_address"] = ha
     if not updates:
         raise HTTPException(400, "No profile fields to update")
     updates["updated_at"] = now().isoformat()
     await db.users.update_one({"user_id": user["id"]}, {"$set": updates})
+    return await get_my_profile(user)
+
+
+@api.post("/profile/me/addresses")
+async def add_saved_address(body: SavedAddressIn, user=Depends(current_user)):
+    """Save an additional service address (e.g. Rental, Office, Cottage) or set Home address."""
+    fresh = await db.users.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    entry = {
+        "id": str(uuid.uuid4())[:12],
+        "label": body.label.strip() or "Service Address",
+        "address": body.address.strip(),
+        "lat": body.lat,
+        "lng": body.lng,
+    }
+    if entry["label"].lower() == "home":
+        await db.users.update_one({"user_id": user["id"]}, {"$set": {"home_address": entry, "updated_at": now().isoformat()}})
+    else:
+        existing = [a for a in (fresh.get("saved_addresses") or []) if (a.get("address") or "").lower() != entry["address"].lower()]
+        existing.append(entry)
+        await db.users.update_one({"user_id": user["id"]}, {"$set": {"saved_addresses": existing[:20], "updated_at": now().isoformat()}})
+    return await get_my_profile(user)
+
+
+@api.delete("/profile/me/addresses/{addr_id}")
+async def delete_saved_address(addr_id: str, user=Depends(current_user)):
+    fresh = await db.users.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    remaining = [a for a in (fresh.get("saved_addresses") or []) if a.get("id") != addr_id]
+    await db.users.update_one({"user_id": user["id"]}, {"$set": {"saved_addresses": remaining, "updated_at": now().isoformat()}})
     return await get_my_profile(user)
 
 
@@ -4799,6 +4844,8 @@ async def owner_dashboard(user=Depends(current_user)):
         "is_owner": bool(u.get("is_owner")),
         "is_staff": bool(u.get("is_staff")),
         "terms_accepted": bool(u.get("terms_accepted_at") and u.get("age_confirmed")),
+        "home_address": u.get("home_address"),
+        "saved_addresses": list(u.get("saved_addresses") or []),
         "vetting_status": u.get("vetting_status"),
         "posting_paused": bool(u.get("posting_paused")),
         "rating": u.get("rating", 5.0),

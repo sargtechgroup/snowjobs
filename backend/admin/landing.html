@@ -263,7 +263,7 @@
       text-transform: uppercase;
       letter-spacing: 0.04em;
     }
-    input[type="text"], input[type="email"], input[type="password"], input[type="number"], select, textarea {
+    input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="date"], input[type="time"], select, textarea {
       width: 100%;
       padding: 11px 13px;
       border: 1px solid var(--border);
@@ -875,24 +875,55 @@
             </div>
             <div id="cardStatusBanner" class="card-banner" style="display:none;"></div>
 
-            <div class="form-group addr-wrap">
+            <div class="form-group" id="savedAddrWrap" style="display:none;">
+              <label class="form-label" for="savedAddrSelect">
+                <span>Choose Saved Address</span>
+                <button type="button" onclick="openProfileModal('client')" style="background:none;border:none;color:var(--brand);font-size:11px;font-weight:700;cursor:pointer;padding:0;">Manage Addresses</button>
+              </label>
+              <select id="savedAddrSelect" onchange="onSavedAddrChange()"></select>
+            </div>
+
+            <div class="form-group addr-wrap" id="customAddrWrap">
               <label class="form-label" for="bookAddress">
                 <span>Service Address</span>
                 <span id="addrVerifiedTag" class="addr-verified" style="display:none;">&#10003; Verified</span>
               </label>
               <input id="bookAddress" type="text" placeholder="Start typing your Canadian street address..." autocomplete="off" />
               <div id="addrDropdown" class="addr-dropdown"></div>
+              <label id="saveNewAddrRow" style="display:none;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--muted);cursor:pointer;">
+                <input id="saveNewAddrCheck" type="checkbox" style="width:auto;" />
+                <span>Save this address to my profile for future bookings</span>
+              </label>
             </div>
 
-            <div class="form-group" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-              <div>
-                <label class="form-label" for="bookSchedule"><span>Preferred Time</span></label>
-                <input id="bookSchedule" type="text" placeholder="ASAP or Tomorrow 9 AM" />
+            <div class="form-group">
+              <div class="form-label">
+                <span>Preferred Date &amp; Time</span>
+                <span style="display:inline-flex;gap:6px;">
+                  <button type="button" id="timeAsapBtn" class="cond-chip active" style="padding:2px 9px;font-size:11px;" onclick="setTimeMode('asap')">ASAP</button>
+                  <button type="button" id="timePickBtn" class="cond-chip" style="padding:2px 9px;font-size:11px;" onclick="setTimeMode('pick')">Pick Date &amp; Time</button>
+                </span>
               </div>
-              <div>
-                <label class="form-label" for="bookNotes"><span>Gate / Notes</span></label>
-                <input id="bookNotes" type="text" placeholder="Side gate unlocked..." />
+              <div id="timePickerRow" style="display:none;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px;">
+                <input id="bookDate" type="date" />
+                <input id="bookTime" type="time" value="09:00" />
               </div>
+              <input id="bookSchedule" type="hidden" value="ASAP" />
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="bookNotes"><span>Areas &amp; Notes (Tap to add)</span></label>
+              <div id="noteQuickChips" class="cond-chips" style="margin-bottom:8px;">
+                <button type="button" class="cond-chip" onclick="toggleNoteChip(this, 'Sidewalk')">+ Sidewalk</button>
+                <button type="button" class="cond-chip" onclick="toggleNoteChip(this, 'Driveway')">+ Driveway</button>
+                <button type="button" class="cond-chip" onclick="toggleNoteChip(this, 'Walkway')">+ Walkway</button>
+                <button type="button" class="cond-chip" onclick="toggleNoteChip(this, 'Front Steps')">+ Front Steps</button>
+                <button type="button" class="cond-chip" onclick="toggleNoteChip(this, 'Back Yard')">+ Back Yard</button>
+                <button type="button" class="cond-chip" onclick="toggleNoteChip(this, 'Side Gate Unlocked')">+ Side Gate Unlocked</button>
+                <button type="button" class="cond-chip" onclick="toggleNoteChip(this, 'Dog in Yard')">+ Dog in Yard</button>
+                <button type="button" class="cond-chip" onclick="toggleNoteChip(this, 'Garage / Alley')">+ Garage / Alley</button>
+              </div>
+              <input id="bookNotes" type="text" placeholder="Add any extra gate codes or instructions..." />
             </div>
 
             <button id="bookSubmitBtn" class="btn btn-primary btn-lg btn-block" onclick="handleBookingSubmit()">
@@ -1424,6 +1455,8 @@
       dumpingItems: {},
       lastEstimate: null,
       selectedAddressCoords: null,
+      timeMode: "asap",
+      selectedNoteTags: new Set(),
       authMode: "register",
       resetSent: false,
       pendingBookAfterAuth: false,
@@ -1605,6 +1638,112 @@
     document.addEventListener("click", (e) => {
       if (!e.target.closest(".addr-wrap")) $("addrDropdown").classList.remove("open");
     });
+
+    // Preferred Date & Time Selector + Quick Note Chips
+    (function initDateDefault() {
+      const today = new Date();
+      const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+      if ($("bookDate")) {
+        $("bookDate").min = iso;
+        $("bookDate").value = iso;
+      }
+    })();
+
+    window.setTimeMode = (mode) => {
+      appState.timeMode = mode;
+      $("timeAsapBtn").classList.toggle("active", mode === "asap");
+      $("timePickBtn").classList.toggle("active", mode === "pick");
+      $("timePickerRow").style.display = mode === "pick" ? "grid" : "none";
+      updateScheduledString();
+    };
+
+    function updateScheduledString() {
+      if (appState.timeMode === "asap") {
+        $("bookSchedule").value = "ASAP";
+        return;
+      }
+      const d = $("bookDate").value;
+      const t = $("bookTime").value || "09:00";
+      if (!d) { $("bookSchedule").value = "ASAP"; return; }
+      try {
+        const dt = new Date(`${d}T${t}:00`);
+        $("bookSchedule").value = dt.toLocaleString("en-CA", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+      } catch {
+        $("bookSchedule").value = `${d} ${t}`;
+      }
+    }
+    $("bookDate")?.addEventListener("change", updateScheduledString);
+    $("bookTime")?.addEventListener("change", updateScheduledString);
+
+    window.toggleNoteChip = (btn, label) => {
+      if (appState.selectedNoteTags.has(label)) {
+        appState.selectedNoteTags.delete(label);
+        btn.classList.remove("active");
+      } else {
+        appState.selectedNoteTags.add(label);
+        btn.classList.add("active");
+      }
+    };
+
+    function composedNotes() {
+      const tags = [...appState.selectedNoteTags];
+      const extra = ($("bookNotes")?.value || "").trim();
+      if (!tags.length) return extra;
+      return extra ? `${tags.join(", ")} — ${extra}` : tags.join(", ");
+    }
+
+    function populateSavedAddressDropdown() {
+      const u = appState.user;
+      const wrap = $("savedAddrWrap");
+      const sel = $("savedAddrSelect");
+      const saveRow = $("saveNewAddrRow");
+      if (!u) {
+        wrap.style.display = "none";
+        saveRow.style.display = "none";
+        $("customAddrWrap").style.display = "block";
+        return;
+      }
+      saveRow.style.display = "flex";
+      const opts = [];
+      if (u.home_address && u.home_address.address) {
+        opts.push({ key: "home", label: `Home — ${u.home_address.address}`, addr: u.home_address });
+      }
+      (u.saved_addresses || []).forEach((a, i) => {
+        if (a && a.address) opts.push({ key: `saved_${i}`, label: `${a.label || "Service"} — ${a.address}`, addr: a });
+      });
+      if (!opts.length) {
+        wrap.style.display = "none";
+        $("customAddrWrap").style.display = "block";
+        return;
+      }
+      wrap.style.display = "block";
+      const prev = sel.value;
+      sel.innerHTML = opts.map((o) => `<option value="${esc(o.key)}">${esc(o.label)}</option>`).join("")
+        + `<option value="__new__">+ Use a different service address…</option>`;
+      sel._addrMap = Object.fromEntries(opts.map((o) => [o.key, o.addr]));
+      if (prev && (prev === "__new__" || sel._addrMap[prev])) sel.value = prev;
+      else sel.value = opts[0].key;
+      onSavedAddrChange();
+    }
+
+    window.onSavedAddrChange = () => {
+      const sel = $("savedAddrSelect");
+      const val = sel.value;
+      if (val === "__new__" || !sel._addrMap || !sel._addrMap[val]) {
+        $("customAddrWrap").style.display = "block";
+        if (val === "__new__") {
+          $("bookAddress").value = "";
+          appState.selectedAddressCoords = null;
+          $("addrVerifiedTag").style.display = "none";
+        }
+        return;
+      }
+      const chosen = sel._addrMap[val];
+      $("bookAddress").value = chosen.address;
+      appState.selectedAddressCoords = (chosen.lat != null && chosen.lng != null) ? { lat: chosen.lat, lng: chosen.lng } : null;
+      $("addrVerifiedTag").style.display = "inline";
+      $("customAddrWrap").style.display = "none";
+    };
 
     // Session & Client State
     async function checkSession() {
@@ -1813,11 +1952,13 @@
         $("cardStatusBanner").style.display = "none";
         $("bookSubmitBtn").textContent = "Sign Up & Book This Job";
         $("heroSignUpBtn").style.display = "inline-flex";
+        populateSavedAddressDropdown();
         if (window.location.pathname.startsWith("/client/") || window.location.pathname.startsWith("/contractor/")) {
           window.history.replaceState({}, "", "/");
         }
         return;
       }
+      populateSavedAddressDropdown();
       // Reflect the signed-in client or contractor UUID directly in the browser URL
       const targetPath = u.role === "contractor" && u.contractor_uuid
         ? `/contractor/${encodeURIComponent(u.contractor_uuid)}`
@@ -1929,6 +2070,18 @@
         const btn = $("bookSubmitBtn");
         btn.disabled = true;
         btn.textContent = "Opening PayPal Checkout...";
+        updateScheduledString();
+        if ($("saveNewAddrCheck")?.checked && $("customAddrWrap").style.display !== "none") {
+          await api("/api/profile/me/addresses", {
+            method: "POST",
+            body: JSON.stringify({
+              label: appState.user?.home_address ? "Service Address" : "Home",
+              address,
+              lat: appState.selectedAddressCoords?.lat ?? null,
+              lng: appState.selectedAddressCoords?.lng ?? null,
+            }),
+          }).catch(() => {});
+        }
         try {
           const pp = await api("/api/payments/paypal/create-job-order", {
             method: "POST",
@@ -1941,7 +2094,7 @@
               lat: appState.selectedAddressCoords?.lat ?? null,
               lng: appState.selectedAddressCoords?.lng ?? null,
               scheduled_for: $("bookSchedule").value.trim(),
-              notes: $("bookNotes").value.trim(),
+              notes: composedNotes(),
               payment_method: "card",
               origin_url: window.location.origin,
             }),
@@ -1971,6 +2124,19 @@
         $("bookAddress").focus();
         return;
       }
+      updateScheduledString();
+      if ($("saveNewAddrCheck")?.checked && $("customAddrWrap").style.display !== "none") {
+        const resProf = await api("/api/profile/me/addresses", {
+          method: "POST",
+          body: JSON.stringify({
+            label: appState.user?.home_address ? "Service Address" : "Home",
+            address,
+            lat: appState.selectedAddressCoords?.lat ?? null,
+            lng: appState.selectedAddressCoords?.lng ?? null,
+          }),
+        }).catch(() => null);
+        if (resProf?.user) appState.user = resProf.user;
+      }
       const btn = $("bookSubmitBtn");
       btn.disabled = true;
       btn.textContent = "Submitting Booking...";
@@ -1986,7 +2152,7 @@
             lat: appState.selectedAddressCoords?.lat ?? null,
             lng: appState.selectedAddressCoords?.lng ?? null,
             scheduled_for: $("bookSchedule").value.trim(),
-            notes: $("bookNotes").value.trim(),
+            notes: composedNotes(),
             payment_method: appState.payMethod,
           }),
         });
@@ -2147,19 +2313,95 @@
       e.preventDefault();
       const name = ($("profName")?.value || "").trim();
       const phone = ($("profPhone")?.value || "").trim();
+      const homeAddrVal = ($("profHomeAddr")?.value || "").trim();
       const eqChecks = [...document.querySelectorAll('input[name="profEquip"]:checked')].map((el) => el.value);
       const body = { name, phone };
+      if (profileTab === "client" && homeAddrVal.length >= 3) {
+        body.home_address = {
+          label: "Home",
+          address: homeAddrVal,
+          lat: window._profHomeCoords?.lat ?? (profileData?.account?.home_address?.lat ?? null),
+          lng: window._profHomeCoords?.lng ?? (profileData?.account?.home_address?.lng ?? null),
+        };
+      }
       if (profileTab === "contractor") body.equipment = eqChecks;
       try {
         profileData = await api("/api/profile/me", { method: "PATCH", body: JSON.stringify(body) });
         appState.user = profileData.user;
         syncAuthUI();
         renderProfileModal();
-        toast("Profile updated!");
+        toast("Profile & addresses updated!");
       } catch (err) {
         toast(err.message, true);
       }
     };
+
+    window.addExtraSavedAddress = async () => {
+      const label = ($("newSvcAddrLabel")?.value || "").trim() || "Service Address";
+      const address = ($("newSvcAddrInput")?.value || "").trim();
+      if (address.length < 3) return toast("Enter a valid street address", true);
+      try {
+        profileData = await api("/api/profile/me/addresses", {
+          method: "POST",
+          body: JSON.stringify({
+            label,
+            address,
+            lat: window._profExtraCoords?.lat ?? null,
+            lng: window._profExtraCoords?.lng ?? null,
+          }),
+        });
+        appState.user = profileData.user;
+        window._profExtraCoords = null;
+        syncAuthUI();
+        renderProfileModal();
+        toast(`Saved "${label}" address!`);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+
+    window.removeSavedAddress = async (addrId) => {
+      try {
+        profileData = await api(`/api/profile/me/addresses/${encodeURIComponent(addrId)}`, { method: "DELETE" });
+        appState.user = profileData.user;
+        syncAuthUI();
+        renderProfileModal();
+        toast("Address removed");
+      } catch (err) {
+        toast(err.message, true);
+      }
+    };
+
+    function bindProfileAutocomplete(inputId, dropId, coordKey) {
+      const inp = $(inputId);
+      const drop = $(dropId);
+      if (!inp || !drop) return;
+      let t = null;
+      inp.addEventListener("input", () => {
+        window[coordKey] = null;
+        const q = inp.value.trim();
+        if (q.length < 3) { drop.classList.remove("open"); drop.innerHTML = ""; return; }
+        clearTimeout(t);
+        t = setTimeout(async () => {
+          try {
+            const res = await api(`/api/address/autocomplete?q=${encodeURIComponent(q)}`);
+            const list = res.suggestions || [];
+            if (!list.length) { drop.classList.remove("open"); return; }
+            drop.innerHTML = list.map((item, idx) => `<button type="button" class="addr-option" data-idx="${idx}">${esc(item.label)}</button>`).join("");
+            drop.querySelectorAll(".addr-option").forEach((btn) => {
+              btn.addEventListener("click", () => {
+                const chosen = list[Number(btn.dataset.idx)];
+                if (!chosen) return;
+                inp.value = chosen.label;
+                window[coordKey] = { lat: chosen.lat, lng: chosen.lng };
+                drop.classList.remove("open");
+              });
+            });
+            drop.classList.add("open");
+          } catch { drop.classList.remove("open"); }
+        }, 260);
+      });
+    }
 
     function renderProfileModal() {
       if (!profileData) return;
@@ -2194,19 +2436,45 @@
             <div><strong>Membership:</strong> ${a.is_premium ? '<span class="badge badge-completed">GroundWorkr Plus</span>' : 'Standard Client'}</div>
           </div>
           <form onsubmit="saveSelfProfile(event)">
-            <div class="form-group">
-              <label class="form-label" for="profName">Full Name</label>
-              <input id="profName" type="text" value="${esc(a.name)}" required />
+            <div class="form-group" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div>
+                <label class="form-label" for="profName">Full Name</label>
+                <input id="profName" type="text" value="${esc(a.name)}" required />
+              </div>
+              <div>
+                <label class="form-label" for="profPhone">Phone Number</label>
+                <input id="profPhone" type="text" value="${esc(a.phone)}" placeholder="(555) 123-4567" />
+              </div>
             </div>
-            <div class="form-group">
-              <label class="form-label" for="profPhone">Phone Number</label>
-              <input id="profPhone" type="text" value="${esc(a.phone)}" placeholder="(555) 123-4567" />
+            <div class="form-group addr-wrap">
+              <label class="form-label" for="profHomeAddr"><span>Home Address (Default for bookings)</span></label>
+              <input id="profHomeAddr" type="text" value="${esc(a.home_address?.address || "")}" placeholder="Start typing your Canadian home address..." autocomplete="off" />
+              <div id="profHomeDrop" class="addr-dropdown"></div>
             </div>
-            <div style="display:flex;gap:10px;margin-top:14px;">
-              <button class="btn btn-primary btn-block" type="submit">Save Profile</button>
+            <div style="display:flex;gap:10px;margin-top:12px;">
+              <button class="btn btn-primary btn-block" type="submit">Save Profile &amp; Home Address</button>
               <button class="btn btn-outline" type="button" onclick="closeProfileModal();openCreditsTopup();">+ Add Credits</button>
             </div>
-          </form>`;
+          </form>
+          <div style="border-top:1px solid var(--border);margin-top:16px;padding-top:14px;">
+            <div class="form-label"><span>Additional Service Addresses (${(a.saved_addresses || []).length})</span></div>
+            ${(a.saved_addresses || []).length
+              ? (a.saved_addresses || []).map((sa) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:10px;margin-bottom:6px;font-size:12.5px;">
+                  <div><strong>${esc(sa.label)}</strong> · ${esc(sa.address)}</div>
+                  <button type="button" class="btn btn-danger btn-sm" style="padding:3px 8px;" onclick="removeSavedAddress('${esc(sa.id)}')">Remove</button>
+                </div>`).join("")
+              : `<div style="font-size:12px;color:var(--muted);margin-bottom:8px;">No extra service addresses saved yet (e.g. Rental, Office, Cottage).</div>`}
+            <div style="display:grid;grid-template-columns:120px 1fr;gap:8px;margin-top:8px;">
+              <input id="newSvcAddrLabel" type="text" placeholder="Label (e.g. Rental)" />
+              <div class="addr-wrap">
+                <input id="newSvcAddrInput" type="text" placeholder="Type Canadian service address..." autocomplete="off" />
+                <div id="profExtraDrop" class="addr-dropdown"></div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" style="margin-top:8px;" onclick="addExtraSavedAddress()">+ Add Service Address</button>
+          </div>`;
+        bindProfileAutocomplete("profHomeAddr", "profHomeDrop", "_profHomeCoords");
+        bindProfileAutocomplete("newSvcAddrInput", "profExtraDrop", "_profExtraCoords");
       } else {
         const eqOwned = new Set(p.equipment || []);
         const eqLabels = {

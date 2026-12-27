@@ -149,6 +149,23 @@ export default function Profile() {
           </View>
         </View>
 
+        {isPro && (user as any)?.vetting_status === "needs_info" ? (
+          <Pressable
+            onPress={() => router.push("/find")}
+            style={[styles.row, { borderColor: "#D97706", backgroundColor: "#FFFBEB", borderWidth: 1.5 }]}
+            testID="profile-needs-info-banner"
+          >
+            <Ionicons name="alert-circle" size={24} color="#B45309" />
+            <View style={{ flex: 1, gap: 4 }}>
+              <Text style={[styles.rowTitle, { color: "#92400E" }]}>Action Required: More Info Needed</Text>
+              <Text style={[styles.email, { color: "#78350F" }]}>
+                {(user as any)?.vetting_info_request?.comment || "An admin requested updates or clearer photo uploads on your contractor application. Tap here to update."}
+              </Text>
+              <Text style={{ fontFamily: font.bold, fontSize: 13, color: "#B45309", marginTop: 2 }}>Update Application →</Text>
+            </View>
+          </Pressable>
+        ) : null}
+
         {isPro ? (
           <View style={styles.row} testID="profile-rating">
             <Ionicons name="star" size={22} color={colors.warning} />

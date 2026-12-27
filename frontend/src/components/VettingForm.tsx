@@ -2,7 +2,7 @@ import Ionicons from "@react-native-vector-icons/ionicons";
 import type { ImagePickerAsset } from "expo-image-picker";
 import { useRouter } from "expo-router";
 import React, { useState } from "react";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Image, Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 
 import { api, authHeaders, BACKEND, EQUIPMENT_OPTIONS, handle, User } from "@/src/api";
@@ -100,23 +100,34 @@ export function VettingForm() {
     setSaving(true);
     try {
       const files: Record<string, { uri: string; name: string; mimeType: string }> = {};
+      const fields: Record<string, string> = {
+        phone,
+        experience,
+        equipment: equipment.join(","),
+        insurance_expiry: insuranceExpiry.trim(),
+        confirm_age_work: "true",
+        confirm_independent: "true",
+        confirm_insurance: "true",
+        confirm_privacy_nosub: "true",
+      };
       if (idPhoto) {
-        files.file = { uri: idPhoto.uri, name: idPhoto.fileName || "id.jpg", mimeType: idPhoto.mimeType || "image/jpeg" };
+        if (idPhoto.base64) {
+          fields.id_photo_b64 = idPhoto.base64;
+          fields.id_photo_mime = idPhoto.mimeType || "image/jpeg";
+        } else {
+          files.file = { uri: idPhoto.uri, name: idPhoto.fileName || "id.jpg", mimeType: idPhoto.mimeType || "image/jpeg" };
+        }
       }
       if (coiPhoto) {
-        files.coi_file = { uri: coiPhoto.uri, name: coiPhoto.fileName || "coi.jpg", mimeType: coiPhoto.mimeType || "image/jpeg" };
+        if (coiPhoto.base64) {
+          fields.coi_photo_b64 = coiPhoto.base64;
+          fields.coi_photo_mime = coiPhoto.mimeType || "image/jpeg";
+        } else {
+          files.coi_file = { uri: coiPhoto.uri, name: coiPhoto.fileName || "coi.jpg", mimeType: coiPhoto.mimeType || "image/jpeg" };
+        }
       }
       const res = await uploadForm(`${BACKEND}/api/contractor/apply`, {
-        fields: {
-          phone,
-          experience,
-          equipment: equipment.join(","),
-          insurance_expiry: insuranceExpiry.trim(),
-          confirm_age_work: "true",
-          confirm_independent: "true",
-          confirm_insurance: "true",
-          confirm_privacy_nosub: "true",
-        },
+        fields,
         files,
         headers: authHeaders(),
       });
@@ -241,12 +252,22 @@ export function VettingForm() {
               : "Add a clear photo of your driver's license or ID"}
         </Text>
       </Pressable>
+      {idPhoto?.uri ? (
+        <Image source={{ uri: idPhoto.uri }} style={{ width: "100%", height: 160, borderRadius: 12, backgroundColor: colors.surfaceSecondary }} resizeMode="contain" />
+      ) : null}
 
       <Text style={styles.label}>Certificate of Insurance / COI (optional)</Text>
-      <Pressable testID="vetting-coi-button" onPress={() => setSheet("coi")} style={styles.idRow}>
-        <Ionicons name={coiPhoto ? "checkmark-circle" : "shield-outline"} size={22} color={colors.brandPrimary} />
+      <Pressable
+        testID="vetting-coi-button"
+        onPress={() => setSheet("coi")}
+        style={[styles.idRow, flaggedItems.includes("coi_photo") && { borderColor: "#D97706", borderWidth: 2 }]}
+      >
+        <Ionicons name={coiPhoto ? "checkmark-circle" : "shield-outline"} size={22} color={flaggedItems.includes("coi_photo") && !coiPhoto ? "#D97706" : colors.brandPrimary} />
         <Text style={styles.idText}>{coiPhoto ? "Insurance certificate added — tap to change" : "Upload CGL / Liability Insurance certificate"}</Text>
       </Pressable>
+      {coiPhoto?.uri ? (
+        <Image source={{ uri: coiPhoto.uri }} style={{ width: "100%", height: 140, borderRadius: 12, backgroundColor: colors.surfaceSecondary }} resizeMode="contain" />
+      ) : null}
       <TextInput
         testID="vetting-insurance-expiry"
         value={insuranceExpiry}

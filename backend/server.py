@@ -3720,13 +3720,13 @@ MIME = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "
 MAX_BYTES = 15 * 1024 * 1024
 
 
-async def store_image(file: UploadFile, folder: str, owner_id: str, extra: dict) -> str:
-    data = await file.read()
+async def _store_image_bytes(data: bytes, ext: str, ctype: str, folder: str, owner_id: str, extra: dict) -> str:
+    if not data or len(data) < 100:
+        raise HTTPException(400, "Uploaded photo was empty or corrupted. Please retake or re-select the photo.")
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "Photo is too large")
-    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else "jpg"
     ext = ext if ext in MIME else "jpg"
-    ctype = file.content_type if (file.content_type or "").startswith("image/") else MIME[ext]
+    ctype = ctype if (ctype or "").startswith("image/") else MIME[ext]
     storage_path = f"{APP_NAME}/{folder}/{uuid.uuid4()}.{ext}"
     try:
         result = await run_in_threadpool(put_object, storage_path, data, ctype)
@@ -3738,6 +3738,28 @@ async def store_image(file: UploadFile, folder: str, owner_id: str, extra: dict)
                                "content_type": ctype, "size": len(data), "data_b64": b64,
                                "is_deleted": False, "created_at": now().isoformat(), **extra})
     return storage_path
+
+
+def _decode_b64_image(raw_b64: str, mime: str) -> tuple[bytes, str, str]:
+    cleaned = raw_b64.strip()
+    if "," in cleaned and cleaned.lower().startswith("data:"):
+        header, cleaned = cleaned.split(",", 1)
+        if not mime and ":" in header and ";" in header:
+            mime = header.split(":", 1)[1].split(";", 1)[0]
+    try:
+        data = base64.b64decode(cleaned)
+    except Exception:
+        raise HTTPException(400, "Invalid image data. Please select the photo again.")
+    ext = "png" if "png" in (mime or "").lower() else "webp" if "webp" in (mime or "").lower() else "jpg"
+    ctype = mime if (mime or "").startswith("image/") else MIME[ext]
+    return data, ext, ctype
+
+
+async def store_image(file: UploadFile, folder: str, owner_id: str, extra: dict) -> str:
+    data = await file.read()
+    ext = file.filename.rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else "jpg"
+    ctype = file.content_type if (file.content_type or "").startswith("image/") else MIME.get(ext, "image/jpeg")
+    return await _store_image_bytes(data, ext, ctype, folder, owner_id, extra)
 
 
 @api.post("/jobs/{job_id}/photo")
@@ -4447,6 +4469,10 @@ async def contractor_apply(
     equipment: str = Form("", max_length=500),
     file: Optional[UploadFile] = File(None),
     coi_file: Optional[UploadFile] = File(None),
+    id_photo_b64: str = Form(""),
+    id_photo_mime: str = Form("image/jpeg"),
+    coi_photo_b64: str = Form(""),
+    coi_photo_mime: str = Form("image/jpeg"),
     user=Depends(current_user),
 ):
     require_role(user, "contractor")
@@ -4457,14 +4483,20 @@ async def contractor_apply(
     prev_vet = dict(user.get("vetting") or {})
     prev_checks = dict(prev_vet.get("review_checks") or {})
     id_flagged = bool((prev_checks.get("id_photo") or {}).get("needs_info"))
-    if file and file.filename:
+    if id_photo_b64.strip():
+        raw_bytes, ext, ctype = _decode_b64_image(id_photo_b64, id_photo_mime)
+        path = await _store_image_bytes(raw_bytes, ext, ctype, f"vetting/{user['id']}", user["id"], {"kind": "id"})
+    elif file and file.filename:
         path = await store_image(file, f"vetting/{user['id']}", user["id"], {"kind": "id"})
     elif prev_vet.get("id_photo") and not id_flagged:
         path = prev_vet["id_photo"]
     else:
         raise HTTPException(400, "Please upload a clear photo of your government ID")
     coi_path = prev_vet.get("coi_photo")
-    if coi_file and coi_file.filename:
+    if coi_photo_b64.strip():
+        raw_bytes, ext, ctype = _decode_b64_image(coi_photo_b64, coi_photo_mime)
+        coi_path = await _store_image_bytes(raw_bytes, ext, ctype, f"vetting/{user['id']}/coi", user["id"], {"kind": "coi"})
+    elif coi_file and coi_file.filename:
         coi_path = await store_image(coi_file, f"vetting/{user['id']}/coi", user["id"], {"kind": "coi"})
     equip_list = [e.strip() for e in equipment.split(",") if e.strip() in EQUIPMENT_KEYS]
     accepted_at = now().isoformat()
@@ -4856,6 +4888,23 @@ async def request_contractor_more_info(user_id: str, body: VettingRequestInfoIn,
         {"user_id": user_id},
         {"$set": {"vetting_status": "needs_info", "vetting": vet, "updated_at": ts}},
     )
+    # Notify contractor by email if email delivery is configured (non-blocking)
+    if target.get("email"):
+        lines_html = "".join(
+            f"<li><strong>{escape(k.replace('_', ' ').title())}</strong>: {escape(item_comments.get(k, ''))}</li>"
+            for k in flagged
+        )
+        note_html = f"<p><strong>Reviewer Note:</strong> {escape(body.comment.strip())}</p>" if body.comment.strip() else ""
+        email_html = (
+            f"<h2>Action Required: More Information Needed for Your GroundWorkr Application</h2>"
+            f"<p>Hi {escape(target.get('name') or 'Contractor')},</p>"
+            f"<p>Our team reviewed your contractor application and needs a few updates before we can approve your account:</p>"
+            f"{note_html}<ul>{lines_html}</ul>"
+            f"<p>Open the GroundWorkr app (Find Gigs tab) to update and re-upload the requested items.</p>"
+        )
+        t = asyncio.create_task(run_in_threadpool(send_email, target["email"], "GroundWorkr — More Information Needed on Your Application", email_html))
+        app.state.tasks.add(t)
+        t.add_done_callback(app.state.tasks.discard)
     return {"ok": True, "vetting_status": "needs_info", "info_request": info_req}
 
 

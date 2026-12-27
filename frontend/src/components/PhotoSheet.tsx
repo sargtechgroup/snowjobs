@@ -30,7 +30,7 @@ export function PhotoSheet({ visible, kind, title, body, onClose, onPicked }: Pr
     }
   };
 
-  const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], quality: 0.6, exif: false };
+  const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ["images"], quality: 0.65, exif: false, base64: true };
 
   const takePhoto = async () => {
     if (Platform.OS !== "web") {

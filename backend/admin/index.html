@@ -1846,7 +1846,7 @@
       });
       $("jobsWrap").innerHTML = jobs.length === 0
         ? `<div class="empty">No jobs match your filter.</div>`
-        : `<table><thead><tr><th>Job &amp; Address</th><th>Client</th><th>Status</th><th>Price</th><th>Assigned Contractor</th><th>Created</th></tr></thead><tbody>` +
+        : `<table><thead><tr><th>Job &amp; Address</th><th>Client</th><th>Status</th><th>Price</th><th>Assigned Contractor</th><th>Timestamps (Start / Complete / Last Edit)</th></tr></thead><tbody>` +
           jobs.map((j) => `<tr>
             <td>
               <div class="cell-main">${esc(j.service_label || j.service)}</div>
@@ -1873,7 +1873,12 @@
                     </div>`
                   : esc(j.contractor_name || j.contractor_id || "Unassigned")}
             </td>
-            <td>${fmtDate(j.created_at)}</td>
+            <td>
+              <div class="cell-sub"><strong>Created:</strong> ${fmtDate(j.created_at)}</div>
+              ${j.started_at ? `<div class="cell-sub"><strong>Started:</strong> ${fmtDate(j.started_at)}</div>` : ""}
+              ${j.completed_at ? `<div class="cell-sub"><strong>Completed:</strong> ${fmtDate(j.completed_at)}</div>` : ""}
+              <div class="cell-sub"><strong>Last Edit:</strong> ${fmtDate(j.last_edited_at || j.updated_at)}${j.last_edited_by ? ` (${esc(j.last_edited_by)})` : ""}</div>
+            </td>
           </tr>`).join("") + `</tbody></table>`;
     }
 
@@ -1963,6 +1968,14 @@
               <div><strong>ETA:</strong> ${j.eta_minutes ? `~${j.eta_minutes} min (${j.eta_distance_km} km)` : "—"}</div>
               <div><strong>Total:</strong> ${money(j.price)} · <strong>Pro Payout:</strong> ${money(j.contractor_share)}</div>
               <div><strong>Tip:</strong> ${money(j.tip_amount || 0)} · <strong>Cancel Fee:</strong> ${money(j.cancellation_fee || 0)}</div>
+              <div class="cell-sub" style="margin-top:6px;">
+                <strong>Created:</strong> ${fmtDate(j.created_at)} ·
+                <strong>Started:</strong> ${j.started_at ? fmtDate(j.started_at) : "—"} ·
+                <strong>Completed:</strong> ${j.completed_at ? fmtDate(j.completed_at) : "—"}
+              </div>
+              <div class="cell-sub">
+                <strong>Last Edited:</strong> ${fmtDate(j.last_edited_at || j.updated_at)}${j.last_edited_by ? ` by ${esc(j.last_edited_by)}` : ""}
+              </div>
             </div>
           </div>
 

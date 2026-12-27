@@ -3735,6 +3735,9 @@ async def owner_patch_job(job_id: str, body: OwnerJobPatchIn, user=Depends(curre
     if not changes and not body.status:
         return job
 
+    changes["last_edited_at"] = now().isoformat()
+    changes["last_edited_by"] = user.get("name") or user.get("email") or user["id"]
+
     return await transition(
         job_id,
         {},

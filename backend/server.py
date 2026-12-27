@@ -318,9 +318,13 @@ async def _verify_staff_token(token: Optional[str]) -> Optional[dict]:
 
 
 async def user_from_auth(authorization: Optional[str], cookie_token: Optional[str] = None) -> dict:
-    token = cookie_token
-    if not token and authorization and authorization.startswith("Bearer "):
-        token = authorization[7:]
+    # Explicit Authorization Bearer token (e.g. Super Admin Vault or Staff Portal) always takes precedence
+    # over an ambient client session_token cookie from another tab on the same domain.
+    token = None
+    if authorization and authorization.startswith("Bearer "):
+        token = authorization[7:].strip()
+    if not token:
+        token = cookie_token
     if not token:
         raise HTTPException(401, "Not authenticated")
     admin_user = _verify_admin_token(token)

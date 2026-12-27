@@ -1978,7 +1978,17 @@
               </label>
               <label class="field-label" for="adjDiscReason" style="margin-top:8px;">Reason</label>
               <input id="adjDiscReason" type="text" placeholder="e.g. Missed walkway, late arrival" />
-              <button class="btn btn-danger btn-sm" style="margin-top:10px;" onclick="applyJobDiscount('${esc(j.id)}')">Apply Discount &amp; Refund</button>
+              <div class="actions-row" style="margin-top:10px;flex-wrap:wrap;">
+                <button class="btn btn-danger btn-sm" onclick="applyJobDiscount('${esc(j.id)}')">Apply Discount &amp; Refund</button>
+                <button class="btn btn-success btn-sm" onclick="restoreContractorDeduction('${esc(j.id)}')">Restore Deducted Payout</button>
+              </div>
+              <div style="border-top:1px solid var(--border);margin-top:12px;padding-top:10px;">
+                <label class="field-label" for="adjProCorr">Make Payout Correction ($ — positive adds back, negative deducts)</label>
+                <div class="actions-row">
+                  <input id="adjProCorr" type="number" step="1" placeholder="e.g. 50 or -15" style="flex:1;" />
+                  <button class="btn btn-outline btn-sm" onclick="applyContractorCorrection('${esc(j.id)}')">Apply Correction</button>
+                </div>
+              </div>
             </div>
             <div class="profile-box">
               <h4>Edit Job Details / Reassign</h4>
@@ -2066,6 +2076,34 @@
           body: JSON.stringify({ discount_amount, deduct_from_contractor, reason }),
         });
         toast(`Applied ${money(discount_amount)} discount`);
+        await loadDashboard();
+        await viewJobProfile(jobId);
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.restoreContractorDeduction = async (jobId) => {
+      const reason = ($("adjDiscReason")?.value || "").trim() || "Admin correction: restored deducted contractor payout";
+      try {
+        await apiFetch(`/api/owner/jobs/${encodeURIComponent(jobId)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ restore_contractor_deduction: true, reason }),
+        });
+        toast("Deducted payout restored to contractor");
+        await loadDashboard();
+        await viewJobProfile(jobId);
+      } catch (err) { toast(err.message, true); }
+    };
+
+    window.applyContractorCorrection = async (jobId) => {
+      const contractor_correction = parseFloat($("adjProCorr")?.value || "0");
+      const reason = ($("adjDiscReason")?.value || "").trim() || "Admin payout correction";
+      if (!contractor_correction || Number.isNaN(contractor_correction)) return toast("Enter a non-zero correction amount (e.g. 50 or -15)", true);
+      try {
+        await apiFetch(`/api/owner/jobs/${encodeURIComponent(jobId)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ contractor_correction, reason }),
+        });
+        toast(`Applied ${contractor_correction > 0 ? "+" : "-"}${money(Math.abs(contractor_correction))} payout correction`);
         await loadDashboard();
         await viewJobProfile(jobId);
       } catch (err) { toast(err.message, true); }

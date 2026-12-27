@@ -3613,6 +3613,8 @@ class OwnerJobPatchIn(BaseModel):
     contractor_share: Optional[float] = Field(None, ge=0, le=100000)
     discount_amount: Optional[float] = Field(None, ge=0, le=100000)
     deduct_from_contractor: bool = False
+    contractor_correction: Optional[float] = Field(None, ge=-100000, le=100000)
+    restore_contractor_deduction: bool = False
     scheduled_arrival: Optional[str] = Field(None, max_length=80)
     notes: Optional[str] = Field(None, max_length=1000)
     reason: str = Field("", max_length=300)
@@ -3635,7 +3637,9 @@ async def owner_patch_job(job_id: str, body: OwnerJobPatchIn, user=Depends(curre
         changes["price"] = new_price
         changes["admin_discount"] = round2(float(job.get("admin_discount") or 0) + disc)
         if body.deduct_from_contractor:
-            changes["contractor_share"] = round2(max(0.0, cur_share - disc))
+            actual_ded = round2(min(cur_share, disc))
+            changes["contractor_share"] = round2(max(0.0, cur_share - actual_ded))
+            changes["contractor_deducted"] = round2(float(job.get("contractor_deducted") or 0) + actual_ded)
             changes["platform_fee"] = round2(max(0.0, new_price - changes["contractor_share"]))
         else:
             changes["platform_fee"] = round2(max(0.0, new_price - cur_share))
@@ -3652,6 +3656,35 @@ async def owner_patch_job(job_id: str, body: OwnerJobPatchIn, user=Depends(curre
         )
         cur_price = new_price
         cur_share = float(changes.get("contractor_share", cur_share))
+
+    if body.restore_contractor_deduction:
+        ded_total = round2(float(job.get("contractor_deducted") or 0))
+        if ded_total <= 0:
+            # Fallback: infer from original estimate contractor_share if contractor_deducted wasn't tracked on older adjustment
+            orig_share = float((job.get("estimate") or {}).get("contractor_share") or 0)
+            if orig_share > cur_share:
+                ded_total = round2(orig_share - cur_share)
+        if ded_total <= 0:
+            raise HTTPException(400, "No contractor deduction found to restore on this job")
+        new_share = round2(cur_share + ded_total)
+        changes["contractor_share"] = new_share
+        changes["contractor_deducted"] = 0.0
+        changes["platform_fee"] = round2(max(0.0, cur_price - new_share))
+        cur_share = new_share
+        summary_parts.append(f"Correction: restored ${ded_total:.2f} deducted payout back to contractor (new payout ${new_share:.2f})")
+
+    if body.contractor_correction is not None and abs(body.contractor_correction) >= 0.01:
+        corr = round2(body.contractor_correction)
+        new_share = round2(max(0.0, cur_share + corr))
+        changes["contractor_share"] = new_share
+        if corr > 0 and float(job.get("contractor_deducted") or 0) > 0:
+            changes["contractor_deducted"] = round2(max(0.0, float(job.get("contractor_deducted") or 0) - corr))
+        elif corr < 0:
+            changes["contractor_deducted"] = round2(float(job.get("contractor_deducted") or 0) + abs(corr))
+        changes["platform_fee"] = round2(max(0.0, cur_price - new_share))
+        cur_share = new_share
+        sign = "+" if corr > 0 else "-"
+        summary_parts.append(f"Payout correction {sign}${abs(corr):.2f} applied to contractor (new payout ${new_share:.2f})")
 
     if body.price is not None and body.discount_amount is None:
         new_p = round2(body.price)

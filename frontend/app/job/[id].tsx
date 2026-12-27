@@ -2,7 +2,7 @@ import Ionicons from "@react-native-vector-icons/ionicons";
 import type { ImagePickerAsset } from "expo-image-picker";
 import * as Location from "expo-location";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -37,6 +37,11 @@ export default function JobDetail() {
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [sheet, setSheet] = useState<"before" | "after" | null>(null);
+  const sheetKindRef = useRef<"before" | "after">("before");
+  const openPhotoSheet = (kind: "before" | "after") => {
+    sheetKindRef.current = kind;
+    setSheet(kind);
+  };
   const [newPrice, setNewPrice] = useState("");
   const [priceNote, setPriceNote] = useState("");
   const [tipInput, setTipInput] = useState("");
@@ -561,15 +566,17 @@ export default function JobDetail() {
 
         {isAssigned && job.status === "accepted" ? (
           <>
-            <Button testID="before-photo-button" title={job.before_photo ? "Retake before photo" : "Take before photo"} icon="camera" variant={job.before_photo ? "ghost" : "primary"} loading={busy === "photo-before"} onPress={() => setSheet("before")} />
-            <Button testID="start-job-button" title="Start job" icon="play" disabled={!job.before_photo} loading={busy === "start"} onPress={() => run("start", post("start"), "Job started")} />
+            <Button testID="before-photo-button" title={job.before_photo ? "Retake before photo" : "Take before photo"} icon="camera" variant={job.before_photo ? "ghost" : "primary"} loading={busy === "photo-before"} onPress={() => openPhotoSheet("before")} />
+            <Button testID="start-job-button" title="Start job" icon="play" disabled={!job.before_photo} loading={busy === "start"} onPress={() => run("start", post("start"), "Job started — now take the after photo when finished")} />
+            <Button testID="after-photo-locked-button" title="Take after photo (start job first)" icon="camera-outline" variant="ghost" disabled />
           </>
         ) : null}
 
         {isAssigned && job.status === "in_progress" ? (
           <>
-            <Button testID="after-photo-button" title={job.after_photo ? "Retake after photo" : "Take after photo"} icon="camera" variant={job.after_photo ? "ghost" : "primary"} loading={busy === "photo-after"} onPress={() => setSheet("after")} />
+            <Button testID="after-photo-button" title={job.after_photo ? "Retake after photo" : "Take after photo"} icon="camera" variant={job.after_photo ? "ghost" : "primary"} loading={busy === "photo-after"} onPress={() => openPhotoSheet("after")} />
             <Button testID="complete-job-button" title="Mark complete" icon="checkmark-done" disabled={!job.after_photo} loading={busy === "complete"} onPress={() => run("complete", post("complete"), "Done! Your payout is on hold until it unlocks.")} />
+            <Button testID="before-photo-retake-button" title="Retake before photo" icon="camera-outline" variant="ghost" loading={busy === "photo-before"} onPress={() => openPhotoSheet("before")} />
           </>
         ) : null}
 
@@ -892,7 +899,7 @@ export default function JobDetail() {
         })() : null}
       </KeyboardAwareScrollView>
 
-      <PhotoSheet visible={sheet !== null} kind={sheet ?? "before"} onClose={() => setSheet(null)} onPicked={(a) => upload(sheet ?? "before", a)} />
+      <PhotoSheet visible={sheet !== null} kind={sheet ?? sheetKindRef.current} onClose={() => setSheet(null)} onPicked={(a) => upload(sheetKindRef.current, a)} />
     </View>
   );
 }

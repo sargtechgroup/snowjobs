@@ -1169,6 +1169,65 @@ async def _sync_rc_consumables(user_id: str) -> dict:
     }
 
 
+def _paypal_client_id() -> str:
+    return (os.environ.get("PAYPAL_CLIENT_ID") or "").strip()
+
+
+def _paypal_client_secret() -> str:
+    return (os.environ.get("PAYPAL_CLIENT_SECRET") or "").strip()
+
+
+def _has_paypal() -> bool:
+    return bool(_paypal_client_id() and _paypal_client_secret())
+
+
+def _paypal_base() -> str:
+    mode = (os.environ.get("PAYPAL_MODE") or "live").strip().lower()
+    return "https://api-m.sandbox.paypal.com" if mode == "sandbox" else "https://api-m.paypal.com"
+
+
+_PAYPAL_TOKEN_CACHE: dict = {"token": "", "expires_at": 0.0}
+
+
+async def _paypal_access_token() -> str:
+    if not _has_paypal():
+        raise HTTPException(503, "PayPal is not configured yet (set PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET)")
+    now_ts = time.time()
+    if _PAYPAL_TOKEN_CACHE["token"] and _PAYPAL_TOKEN_CACHE["expires_at"] > now_ts + 60:
+        return _PAYPAL_TOKEN_CACHE["token"]
+    async with httpx.AsyncClient(timeout=15) as c:
+        r = await c.post(
+            f"{_paypal_base()}/v1/oauth2/token",
+            data={"grant_type": "client_credentials"},
+            auth=(_paypal_client_id(), _paypal_client_secret()),
+            headers={"Accept": "application/json"},
+        )
+    if r.status_code != 200:
+        logger.error("PayPal OAuth failed (%s): %s", r.status_code, r.text[:300])
+        raise HTTPException(502, "Could not authenticate with PayPal. Check PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, and PAYPAL_MODE.")
+    data = r.json()
+    _PAYPAL_TOKEN_CACHE["token"] = data["access_token"]
+    _PAYPAL_TOKEN_CACHE["expires_at"] = now_ts + int(data.get("expires_in") or 3000)
+    return data["access_token"]
+
+
+async def _paypal_request(method: str, path: str, json_body: Optional[dict] = None) -> dict:
+    tok = await _paypal_access_token()
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.request(
+            method,
+            f"{_paypal_base()}{path}",
+            json=json_body,
+            headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+        )
+    if r.status_code == 204:
+        return {"ok": True}
+    if r.status_code >= 400:
+        logger.error("PayPal %s %s failed (%s): %s", method, path, r.status_code, r.text[:400])
+        raise HTTPException(502, f"PayPal error ({r.status_code}): please try again")
+    return r.json() if r.text else {"ok": True}
+
+
 @api.get("/wallet")
 async def get_wallet(user=Depends(current_user)):
     u = await db.users.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
@@ -1177,7 +1236,7 @@ async def get_wallet(user=Depends(current_user)):
     bal = round2(bal_c / 100)
     held = round2(held_c / 100)
     return {
-        "provider": "hybrid",
+        "provider": "paypal" if _has_paypal() else "hybrid",
         "credits": bal,
         "credit_rate_cad": 1.0,
         "currency": _DEFAULT_CURRENCY.upper(),
@@ -1189,6 +1248,8 @@ async def get_wallet(user=Depends(current_user)):
         "held": held,
         "revenuecat_configured": bool((os.environ.get("REVENUECAT_SECRET_KEY") or "").strip()),
         "stripe_configured": _has_real_stripe_key(),
+        "paypal_configured": _has_paypal(),
+        "paypal_mode": (os.environ.get("PAYPAL_MODE") or "live").strip().lower(),
         "web_billing_url": (os.environ.get("REVENUECAT_WEB_BILLING_URL") or "").strip() or None,
     }
 
@@ -1716,6 +1777,20 @@ async def capture_hold(job: dict) -> Optional[str]:
     hold_id = job.get("payment_hold_intent_id")
     if not hold_id:
         return None
+    if str(hold_id).startswith("pp_auth_"):
+        auth_id = str(hold_id)[len("pp_auth_"):]
+        amt_c = int(job.get("hold_amount_cents") or cents(job["price"]))
+        cap = await _paypal_request("POST", f"/v2/payments/authorizations/{auth_id}/capture", {"final_capture": True})
+        cap_id = f"pp_cap_{cap.get('id') or auth_id}"
+        await db.payment_transactions.update_one(
+            {"stripe_payment_intent_id": hold_id},
+            {"$set": {"kind": "paypal_job_accepted", "status": "completed", "payment_status": "paid", "paypal_capture_id": cap.get("id"), "updated_at": now()}},
+        )
+        await db.jobs.update_one(
+            {"id": job["id"]},
+            {"$set": {"hold_status": "captured", "paypal_capture_id": cap.get("id")}, "$push": {"payment_intents": {"id": cap_id, "amount_cents": amt_c}}},
+        )
+        return cap_id
     if str(hold_id).startswith("rc_hold_"):
         amt = int(job.get("hold_amount_cents") or cents(job["price"]))
         await db.users.update_one({"user_id": job["customer_id"]}, {"$inc": {"rc_held_cents": -amt}})
@@ -1762,6 +1837,18 @@ async def release_hold(job: dict) -> bool:
     hold_id = job.get("payment_hold_intent_id")
     if not hold_id or job.get("hold_status") != "authorized":
         return False
+    if str(hold_id).startswith("pp_auth_"):
+        auth_id = str(hold_id)[len("pp_auth_"):]
+        try:
+            await _paypal_request("POST", f"/v2/payments/authorizations/{auth_id}/void")
+        except Exception as exc:
+            logger.warning("PayPal void %s failed: %s", auth_id, exc)
+            return False
+        await db.payment_transactions.update_one(
+            {"stripe_payment_intent_id": hold_id},
+            {"$set": {"status": "cancelled", "payment_status": "released", "updated_at": now()}},
+        )
+        return True
     if str(hold_id).startswith("rc_hold_"):
         amt = int(job.get("hold_amount_cents") or cents(job["price"]))
         await db.users.update_one(
@@ -1845,7 +1932,27 @@ async def refund(job: dict, amount_cents: Optional[int] = None) -> None:
         amt = p["amount_cents"] if left is None else min(left, p["amount_cents"])
         if amt <= 0:
             continue
-        if str(p.get("id") or "").startswith(("rc_hold_", "rc_chg_")):
+        if str(p.get("id") or "").startswith("pp_cap_"):
+            cap_id = str(p["id"])[len("pp_cap_"):]
+            ref = await _paypal_request(
+                "POST",
+                f"/v2/payments/captures/{cap_id}/refund",
+                {"amount": {"value": f"{amt / 100:.2f}", "currency_code": _DEFAULT_CURRENCY.upper()}},
+            )
+            await db.payment_transactions.insert_one({
+                "session_id": f"pp_ref_{ref.get('id') or uuid.uuid4().hex[:12]}",
+                "stripe_payment_intent_id": p["id"],
+                "user_id": job["customer_id"],
+                "job_id": job["id"],
+                "amount_cents": -amt,
+                "currency": _DEFAULT_CURRENCY,
+                "kind": "paypal_refund",
+                "status": "refunded",
+                "payment_status": "refunded",
+                "created_at": now(),
+                "updated_at": now(),
+            })
+        elif str(p.get("id") or "").startswith(("rc_hold_", "rc_chg_")):
             await db.users.update_one({"user_id": job["customer_id"]}, {"$inc": {"rc_wallet_cents": amt}})
             await db.payment_transactions.insert_one({
                 "session_id": f"rc_ref_{uuid.uuid4().hex[:14]}",
@@ -1879,6 +1986,159 @@ async def refund(job: dict, amount_cents: Optional[int] = None) -> None:
             await run_in_threadpool(lambda p=p, amt=amt: stripe.Refund.create(payment_intent=p["id"], amount=amt))
         if left is not None:
             left -= amt
+
+
+class PayPalOrderIn(BaseModel):
+    order_id: str = Field(..., min_length=5, max_length=120)
+
+
+class PayPalJobOrderIn(JobIn):
+    origin_url: str = Field(..., min_length=8, max_length=200)
+
+
+class PayPalCreditsOrderIn(BaseModel):
+    amount: float = Field(..., ge=10.0, le=2000.0)
+    origin_url: str = Field(..., min_length=8, max_length=200)
+
+
+@api.post("/payments/paypal/create-job-order")
+async def paypal_create_job_order(body: PayPalJobOrderIn, request: Request, user=Depends(current_user)):
+    """Create a PayPal AUTHORIZE order for the exact variable CAD job total (pre-auth hold)."""
+    require_role(user, "customer")
+    can_post(user)
+    check_origin(body.origin_url, request)
+    pricing = await get_pricing()
+    pos = (body.lat, body.lng) if (body.lat is not None and body.lng is not None) else await geocode(body.address)
+    zone = await _zone_surge_for_pos(pos[0], pos[1]) if pos else None
+    est = await with_loyalty(
+        estimate(pricing, body.service, body.sqft, body.conditions,
+                 zone_surge=(zone["multiplier"] if zone else None),
+                 dumping_items=body.dumping_items),
+        user["id"],
+    )
+    total_val = f"{float(est['total']):.2f}"
+    svc_label = pricing["services"][body.service]["label"]
+    order = await _paypal_request("POST", "/v2/checkout/orders", {
+        "intent": "AUTHORIZE",
+        "purchase_units": [{
+            "description": f"GroundWorkr · {svc_label} ({body.address[:60]})",
+            "amount": {"currency_code": _DEFAULT_CURRENCY.upper(), "value": total_val},
+        }],
+        "application_context": {
+            "brand_name": "GroundWorkr",
+            "shipping_preference": "NO_SHIPPING",
+            "user_action": "PAY_NOW",
+            "return_url": f"{body.origin_url.rstrip('/')}/?paypal=job-approved#book",
+            "cancel_url": f"{body.origin_url.rstrip('/')}/?paypal=cancelled#book",
+        },
+    })
+    approve_url = next((l["href"] for l in (order.get("links") or []) if l.get("rel") == "approve"), None)
+    if not approve_url:
+        raise HTTPException(502, "PayPal did not return a checkout approval link")
+    await db.paypal_pending.insert_one({
+        "order_id": order["id"],
+        "user_id": user["id"],
+        "kind": "job",
+        "payload": body.model_dump(exclude={"origin_url"}),
+        "created_at": now().isoformat(),
+    })
+    return {"order_id": order["id"], "approve_url": approve_url, "total": est["total"]}
+
+
+@api.post("/payments/paypal/finalize-job")
+async def paypal_finalize_job(body: PayPalOrderIn, user=Depends(current_user)):
+    """Authorize the approved PayPal order (hold funds) and create the live GroundWorkr booking."""
+    require_role(user, "customer")
+    pending = await db.paypal_pending.find_one({"order_id": body.order_id, "user_id": user["id"], "kind": "job"}, {"_id": 0})
+    if not pending:
+        raise HTTPException(404, "Pending PayPal booking not found or already completed")
+    auth_res = await _paypal_request("POST", f"/v2/checkout/orders/{body.order_id}/authorize")
+    auths = (((auth_res.get("purchase_units") or [{}])[0].get("payments") or {}).get("authorizations") or [])
+    if not auths or not auths[0].get("id"):
+        raise HTTPException(402, "PayPal authorization did not complete")
+    auth_id = auths[0]["id"]
+    await db.paypal_pending.delete_one({"order_id": body.order_id})
+
+    p = pending["payload"]
+    pricing = await get_pricing()
+    services = pricing["services"]
+    pos = (p.get("lat"), p.get("lng")) if (p.get("lat") is not None and p.get("lng") is not None) else await geocode(p["address"])
+    zone = await _zone_surge_for_pos(pos[0], pos[1]) if pos else None
+    est = await with_loyalty(
+        estimate(pricing, p["service"], p["sqft"], p.get("conditions") or [],
+                 zone_surge=(zone["multiplier"] if zone else None),
+                 dumping_items=p.get("dumping_items") or {}),
+        user["id"],
+    )
+    job = new_job(user, p, est, services, pos)
+    job["payment_method"] = "paypal"
+    job["paypal_order_id"] = body.order_id
+    job["dumping_items"] = est.get("dumping_items") or {}
+    job["dumping_fees_total"] = est.get("dumping_fees_total") or 0.0
+    if zone:
+        job["surge_zone_name"] = zone.get("name")
+        job["surge_multiplier"] = zone.get("multiplier")
+    elif est.get("surge"):
+        job["surge_multiplier"] = est.get("surge")
+    hold_id = f"pp_auth_{auth_id}"
+    amt_c = cents(job["price"])
+    job.update({"payment_hold_intent_id": hold_id, "hold_amount_cents": amt_c, "hold_status": "authorized"})
+    await db.payment_transactions.insert_one({
+        "session_id": hold_id, "stripe_payment_intent_id": hold_id, "user_id": user["id"], "job_id": job["id"],
+        "amount_cents": amt_c, "currency": _DEFAULT_CURRENCY, "kind": "paypal_hold", "status": "authorized", "payment_status": "held",
+        "paypal_order_id": body.order_id, "created_at": now(), "updated_at": now(),
+    })
+    await db.jobs.insert_one(job.copy())
+    return job
+
+
+@api.post("/payments/paypal/create-credits-order")
+async def paypal_create_credits_order(body: PayPalCreditsOrderIn, request: Request, user=Depends(current_user)):
+    """Create a PayPal CAPTURE order to purchase GroundWorkr Credits ($1 CAD/credit, never expire)."""
+    check_origin(body.origin_url, request)
+    val = f"{round2(body.amount):.2f}"
+    order = await _paypal_request("POST", "/v2/checkout/orders", {
+        "intent": "CAPTURE",
+        "purchase_units": [{
+            "description": f"GroundWorkr Credits ({body.amount:g} Credits · Never Expire)",
+            "amount": {"currency_code": _DEFAULT_CURRENCY.upper(), "value": val},
+        }],
+        "application_context": {
+            "brand_name": "GroundWorkr",
+            "shipping_preference": "NO_SHIPPING",
+            "user_action": "PAY_NOW",
+            "return_url": f"{body.origin_url.rstrip('/')}/?paypal=credits-approved#book",
+            "cancel_url": f"{body.origin_url.rstrip('/')}/?paypal=cancelled#book",
+        },
+    })
+    approve_url = next((l["href"] for l in (order.get("links") or []) if l.get("rel") == "approve"), None)
+    if not approve_url:
+        raise HTTPException(502, "PayPal did not return a checkout approval link")
+    await db.paypal_pending.insert_one({
+        "order_id": order["id"],
+        "user_id": user["id"],
+        "kind": "credits",
+        "amount": round2(body.amount),
+        "created_at": now().isoformat(),
+    })
+    return {"order_id": order["id"], "approve_url": approve_url, "amount": round2(body.amount)}
+
+
+@api.post("/payments/paypal/capture-credits")
+async def paypal_capture_credits(body: PayPalOrderIn, user=Depends(current_user)):
+    """Capture approved PayPal Credits order and credit $1 CAD/credit (never expire) to user's wallet."""
+    pending = await db.paypal_pending.find_one({"order_id": body.order_id, "user_id": user["id"], "kind": "credits"}, {"_id": 0})
+    if not pending:
+        raise HTTPException(404, "Pending PayPal credits order not found or already credited")
+    cap = await _paypal_request("POST", f"/v2/checkout/orders/{body.order_id}/capture")
+    if str(cap.get("status") or "").upper() != "COMPLETED":
+        raise HTTPException(402, "PayPal payment was not completed")
+    await db.paypal_pending.delete_one({"order_id": body.order_id})
+    amt = float(pending["amount"])
+    await _credit_rc_wallet_once(user["id"], cents(amt), f"pp_{body.order_id}", f"paypal_credits_{int(amt)}")
+    u = await db.users.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    bal_c = int(u.get("rc_wallet_cents") or 0)
+    return {"ok": True, "added": amt, "credits": round2(bal_c / 100), "balance": round2(bal_c / 100)}
 
 
 # ---------------------------------------------------------------- client card on file

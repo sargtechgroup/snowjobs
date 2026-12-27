@@ -866,7 +866,7 @@
             <div class="pay-choice-grid">
               <button type="button" id="payOptCard" class="pay-choice-btn active" onclick="selectPayMethod('card')">
                 <span class="pay-choice-title">Pay Exact Amount</span>
-                <span class="pay-choice-sub">Card / Stripe (variable total)</span>
+                <span id="payExactSub" class="pay-choice-sub">PayPal / Debit / Credit Card</span>
               </button>
               <button type="button" id="payOptCredits" class="pay-choice-btn" onclick="selectPayMethod('credits')">
                 <span class="pay-choice-title">Pay with Credits</span>
@@ -1581,10 +1581,13 @@
         params.delete("session_id");
       }
       const cardFlag = params.get("card");
-      if (cardFlag) {
-        params.delete("card");
-      }
-      if (returnedSession || cardFlag) {
+      const paypalFlag = params.get("paypal");
+      const paypalOrderId = params.get("token");
+      if (cardFlag) params.delete("card");
+      if (paypalFlag) params.delete("paypal");
+      if (paypalOrderId) params.delete("token");
+      if (params.get("PayerID")) params.delete("PayerID");
+      if (returnedSession || cardFlag || paypalFlag || paypalOrderId) {
         const cleanHash = (window.location.hash || "").includes("session_id=") ? "" : window.location.hash;
         const cleanUrl = window.location.pathname + (params.toString() ? "?" + params.toString() : "") + cleanHash;
         window.history.replaceState({}, "", cleanUrl);
@@ -1593,7 +1596,29 @@
       try {
         const me = await api("/api/auth/me");
         appState.user = me;
-        if (cardFlag === "saved") {
+        if (paypalFlag === "job-approved" && paypalOrderId) {
+          try {
+            const job = await api("/api/payments/paypal/finalize-job", {
+              method: "POST",
+              body: JSON.stringify({ order_id: paypalOrderId }),
+            });
+            toast(`PayPal hold authorized! Booking #${String(job.id).slice(0, 8)} is live.`);
+          } catch (err) {
+            toast(err.message, true);
+          }
+        } else if (paypalFlag === "credits-approved" && paypalOrderId) {
+          try {
+            const cr = await api("/api/payments/paypal/capture-credits", {
+              method: "POST",
+              body: JSON.stringify({ order_id: paypalOrderId }),
+            });
+            toast(`Added ${Number(cr.added || 0).toFixed(0)} GroundWorkr Credits via PayPal!`);
+          } catch (err) {
+            toast(err.message, true);
+          }
+        } else if (paypalFlag === "cancelled") {
+          toast("PayPal checkout cancelled.", true);
+        } else if (cardFlag === "saved") {
           try {
             const refreshed = await api("/api/payments/card-refresh", { method: "POST" });
             if (refreshed.card) appState.user.card = refreshed.card;
@@ -1685,8 +1710,18 @@
       const amt = Math.max(10, Math.min(2000, parseFloat($("customCreditsInput").value) || appState.selectedCreditAmount || 100));
       const btn = $("cmSubmitBtn");
       btn.disabled = true;
-      btn.textContent = "Processing...";
+      btn.textContent = "Redirecting to Checkout...";
       try {
+        if (appState.wallet?.paypal_configured) {
+          const pp = await api("/api/payments/paypal/create-credits-order", {
+            method: "POST",
+            body: JSON.stringify({ amount: amt, origin_url: window.location.origin }),
+          });
+          if (pp.approve_url) {
+            window.location.href = pp.approve_url;
+            return;
+          }
+        }
         const res = await api("/api/wallet/topup", { method: "POST", body: JSON.stringify({ amount: amt }) });
         if (res.url) {
           window.location.href = res.url;
@@ -1753,6 +1788,11 @@
         $("bookSubmitBtn").textContent = enough
           ? `Book Now (${estTotal > 0 ? estTotal.toFixed(2) + " Credits" : "Credits"})`
           : "Add Credits to Book";
+      } else if (appState.wallet?.paypal_configured) {
+        $("cardStatusBanner").className = "card-banner ok";
+        $("cardStatusBanner").innerHTML = `<span>PayPal Checkout Ready · Pay exact CAD total with PayPal, Visa, Mastercard, or Debit.</span>`;
+        $("cardStatusBanner").style.display = "flex";
+        $("bookSubmitBtn").textContent = `Pay Exact Amount with PayPal (${estTotal > 0 ? money(estTotal) + " CAD" : "CAD"})`;
       } else {
         const hasCard = !!(u.card && u.card.last4);
         $("cardStatusBanner").className = hasCard ? "card-banner ok" : "card-banner";
@@ -1818,6 +1858,46 @@
           openCreditsTopup();
           return;
         }
+      } else if (appState.wallet?.paypal_configured) {
+        const address = $("bookAddress").value.trim();
+        if (address.length < 5) {
+          msg.className = "msg-box err";
+          msg.textContent = "Please enter the full Canadian street address.";
+          $("bookAddress").focus();
+          return;
+        }
+        const btn = $("bookSubmitBtn");
+        btn.disabled = true;
+        btn.textContent = "Opening PayPal Checkout...";
+        try {
+          const pp = await api("/api/payments/paypal/create-job-order", {
+            method: "POST",
+            body: JSON.stringify({
+              service: $("svcSelect").value,
+              sqft: Math.max(50, Math.min(200000, parseInt($("sqftInput").value, 10) || 1200)),
+              conditions: [...appState.selectedConditions],
+              dumping_items: appState.dumpingItems,
+              address,
+              lat: appState.selectedAddressCoords?.lat ?? null,
+              lng: appState.selectedAddressCoords?.lng ?? null,
+              scheduled_for: $("bookSchedule").value.trim(),
+              notes: $("bookNotes").value.trim(),
+              payment_method: "card",
+              origin_url: window.location.origin,
+            }),
+          });
+          if (pp.approve_url) {
+            window.location.href = pp.approve_url;
+            return;
+          }
+        } catch (err) {
+          msg.className = "msg-box err";
+          msg.textContent = err.message;
+        } finally {
+          btn.disabled = false;
+          syncAuthUI();
+        }
+        return;
       } else {
         if (!appState.user.card || !appState.user.card.last4) {
           await startCardSetup();

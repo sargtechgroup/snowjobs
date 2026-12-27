@@ -112,9 +112,17 @@ export default function JobDetail() {
 
   const upload = (kind: "before" | "after", asset: ImagePickerAsset) =>
     run(`photo-${kind}`, async () => {
+      const fields: Record<string, string> = { kind };
+      const files: Record<string, { uri: string; name: string; mimeType: string }> = {};
+      if (asset.base64) {
+        fields.photo_b64 = asset.base64;
+        fields.photo_mime = asset.mimeType || "image/jpeg";
+      } else {
+        files.file = { uri: asset.uri, name: asset.fileName || `${kind}.jpg`, mimeType: asset.mimeType || "image/jpeg" };
+      }
       const res = await uploadForm(`${BACKEND}/api/jobs/${id}/photo`, {
-        fields: { kind },
-        files: { file: { uri: asset.uri, name: asset.fileName || `${kind}.jpg`, mimeType: asset.mimeType || "image/jpeg" } },
+        fields,
+        files,
         headers: authHeaders(),
       });
       return handle<Job>(res);

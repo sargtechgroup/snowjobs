@@ -3798,7 +3798,14 @@ async def store_image(file: UploadFile, folder: str, owner_id: str, extra: dict)
 
 
 @api.post("/jobs/{job_id}/photo")
-async def upload_photo(job_id: str, kind: str = Form(...), file: UploadFile = File(...), user=Depends(current_user)):
+async def upload_photo(
+    job_id: str,
+    kind: str = Form(...),
+    file: Optional[UploadFile] = File(None),
+    photo_b64: str = Form(""),
+    photo_mime: str = Form("image/jpeg"),
+    user=Depends(current_user),
+):
     if kind not in ("before", "after"):
         raise HTTPException(400, "kind must be before or after")
     job = await get_job(job_id)
@@ -3806,7 +3813,13 @@ async def upload_photo(job_id: str, kind: str = Form(...), file: UploadFile = Fi
     allowed = {"before": ["accepted", "in_progress"], "after": ["in_progress"]}[kind]
     if job["status"] not in allowed:
         raise HTTPException(400, "Start the job before adding the after photo" if kind == "after" else "Photo not allowed now")
-    path = await store_image(file, f"jobs/{job_id}/{kind}", user["id"], {"job_id": job_id})
+    if photo_b64.strip():
+        raw_bytes, ext, ctype = _decode_b64_image(photo_b64, photo_mime)
+        path = await _store_image_bytes(raw_bytes, ext, ctype, f"jobs/{job_id}/{kind}", user["id"], {"job_id": job_id})
+    elif file and file.filename:
+        path = await store_image(file, f"jobs/{job_id}/{kind}", user["id"], {"job_id": job_id})
+    else:
+        raise HTTPException(400, "Please capture or select a photo first")
     return await transition(job_id, {}, {f"{kind}_photo": {"path": path, "at": now().isoformat()}})
 
 

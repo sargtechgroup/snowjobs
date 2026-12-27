@@ -530,12 +530,8 @@ async def google_callback(request: Request, code: Optional[str] = None, state: O
     dest = f"{base_return}{sep}session_id={one_time}"
     ua = (request.headers.get("user-agent") or "").lower()
     if "android" in ua and parsed_ret.scheme in ("exp", "exps", "frontend", "groundworkr"):
-        # Android Chrome Custom Tabs blocks bare 303 redirects to custom schemes (exp://);
-        # an instant HTML redirect using Android's intent:// URI hands the session directly back to Expo Go.
-        scheme = parsed_ret.scheme
-        after_scheme = dest[len(scheme) + 3:]  # strip "<scheme>://"
-        pkg = "host.exp.exponent" if scheme in ("exp", "exps") else "com.sargtechgroup.groundworkr"
-        intent_url = f"intent://{after_scheme}#Intent;scheme={scheme};package={pkg};end"
+        # Never set package=... in intent:// because Chrome falls back to Google Play ("Item not found").
+        # Redirect directly to the custom scheme (exp:// or frontend://) with a tappable button fallback.
         html = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Returning to GroundWorkr…</title>
 <style>body{{font-family:-apple-system,Segoe UI,sans-serif;background:#F6F7F4;color:#101812;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center}}
@@ -543,8 +539,8 @@ async def google_callback(request: Request, code: Optional[str] = None, state: O
 .btn{{display:inline-block;margin-top:16px;background:#2F5233;color:#fff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:10px}}</style></head>
 <body><div class="card"><h2 style="margin:0 0 8px;color:#2F5233">Signed in to GroundWorkr</h2>
 <p style="margin:0;color:#5A655D;font-size:14px">Returning you to the app…</p>
-<a id="openBtn" class="btn" href="{intent_url}">Open GroundWorkr</a></div>
-<script>window.location.replace({json.dumps(intent_url)});setTimeout(function(){{window.location.href={json.dumps(dest)};}},600);</script>
+<a id="openBtn" class="btn" href="{dest}">Open GroundWorkr</a></div>
+<script>window.location.replace({json.dumps(dest)});</script>
 </body></html>"""
         res = HTMLResponse(html)
         res.delete_cookie("google_state", path="/")

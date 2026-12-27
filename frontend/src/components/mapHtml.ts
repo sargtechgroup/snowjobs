@@ -12,7 +12,7 @@ var pins=${JSON.stringify(pins).replace(/</g, "\\u003c")};
 var zones=${JSON.stringify(zones).replace(/</g, "\\u003c")};
 var workRadius=${JSON.stringify(workRadius).replace(/</g, "\\u003c")};
 var map=L.map('m');
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OpenStreetMap'}).addTo(map);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:19,attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(map);
 var b=[];
 var radLayer=null;
 if(workRadius && workRadius.lat != null && workRadius.lng != null){

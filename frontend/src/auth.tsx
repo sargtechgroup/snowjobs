@@ -198,10 +198,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     let captured: string | null = null;
     let polledSid: string | null = null;
+    let exchangedInBg = false;
     const sub = Linking.addEventListener("url", ({ url }) => {
       captured = url;
     });
-    // Poll in background while the mobile browser is open so Android Chrome Custom Tabs auto-closes as soon as Google completes
+    // Poll in background while the mobile browser is open so sign-in finishes immediately after Google Allow
     const timer = setInterval(async () => {
       if (!pollId || polledSid || captured) return;
       try {
@@ -210,15 +211,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           const j = await r.json();
           if (j?.ready && j?.session_id) {
             polledSid = j.session_id;
-            WebBrowser.dismissBrowser();
+            clearInterval(timer);
+            exchangedInBg = true;
+            exchange(polledSid!).catch(() => {});
+            if (Platform.OS === "ios") WebBrowser.dismissBrowser();
           }
         }
       } catch {}
-    }, 1500);
+    }, 1000);
     try {
       const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl, {
         preferEphemeralSession: true,
       });
+      if (exchangedInBg) return;
       const url = (result.type === "success" ? result.url : null) || captured;
       let sid = extractSessionId(url) || polledSid;
       if (!sid && pollId) {

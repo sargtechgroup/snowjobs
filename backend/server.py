@@ -520,17 +520,52 @@ async def google_callback(request: Request, code: Optional[str] = None, state: O
     one_time = "g_" + secrets.token_urlsafe(32)
     await db.auth_codes.insert_one({"code": digest(one_time), "email": info["email"], "name": info.get("name"),
                                     "picture": info.get("picture"), "google_sub": info["sub"],
-                                    "expires_at": now() + timedelta(minutes=2)})
+                                    "expires_at": now() + timedelta(minutes=5)})
     if item.get("poll_id"):
         await db.auth_codes.insert_one({"code": f"poll:{digest(item['poll_id'])}", "one_time": one_time,
-                                        "expires_at": now() + timedelta(minutes=2)})
+                                        "expires_at": now() + timedelta(minutes=5)})
     base_return = item["return_uri"].split("#")[0]
     parsed_ret = urlparse(base_return)
     if parsed_ret.scheme in ("http", "https"):
         dest = f"{base_return}#session_id={one_time}"
-    else:
-        sep = "&" if "?" in base_return else "?"
-        dest = f"{base_return}{sep}session_id={one_time}"
+        res = RedirectResponse(dest, 302)
+        res.delete_cookie("google_state", path="/")
+        return res
+    sep = "&" if "?" in base_return else "?"
+    dest = f"{base_return}{sep}session_id={one_time}"
+    ua = (request.headers.get("user-agent") or "").lower()
+    if "android" in ua:
+        safe_email = escape(info.get("email") or "")
+        safe_dest = escape(dest, quote=True)
+        html_body = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Signed in to GroundWorkr</title>
+<style>
+  body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#F4F6F4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#14281D;padding:24px;box-sizing:border-box}}
+  .card{{width:100%;max-width:400px;background:#fff;border-radius:20px;padding:32px 24px;text-align:center;box-shadow:0 12px 32px rgba(20,40,29,.08);border:1px solid #E3E9E4}}
+  .check{{width:64px;height:64px;border-radius:32px;background:#E6F4EA;color:#1F6E43;display:flex;align-items:center;justify-content:center;margin:0 auto 18px;font-size:32px;font-weight:700}}
+  h1{{margin:0 0 8px;font-size:22px;font-weight:800;color:#14281D}}
+  p{{margin:0 0 22px;font-size:15px;line-height:1.45;color:#4C5D52}}
+  .btn{{display:block;width:100%;box-sizing:border-box;background:#1F6E43;color:#fff;text-decoration:none;font-weight:700;font-size:16px;padding:15px 18px;border-radius:14px}}
+  .hint{{margin:16px 0 0;font-size:13px;color:#6C7C72;line-height:1.4}}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="check">&#10003;</div>
+    <h1>Signed in to GroundWorkr!</h1>
+    <p>Authenticated as <strong>{safe_email}</strong></p>
+    <a class="btn" href="{safe_dest}">Return to GroundWorkr</a>
+    <p class="hint">Tap the button above, or press Back / &#10005; &mdash; your account is already signed in.</p>
+  </div>
+</body>
+</html>"""
+        res = HTMLResponse(content=html_body, status_code=200)
+        res.delete_cookie("google_state", path="/")
+        return res
     res = RedirectResponse(dest, 302)
     res.delete_cookie("google_state", path="/")
     return res

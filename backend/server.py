@@ -6302,6 +6302,271 @@ async def hidden_admin_decoy():
     raise HTTPException(404, "Not found")
 
 
+_SEO_SERVICES: dict[str, dict] = {
+    "snow-shoveling": {
+        "key": "snow",
+        "title": "Snow Shoveling & Ice Clearing in Canada",
+        "h1": "On-Demand Snow Shoveling & Ice Clearing",
+        "desc": "Book vetted local Canadian snow removal contractors for driveways, sidewalks, walkways, and front steps. Transparent CAD pricing, storm surge readiness, and before & after photo proof.",
+        "bullets": [
+            "Driveways, city sidewalks, walkways, and front steps cleared fast",
+            "Optional ice chipping and salt / de-icer application",
+            "Upfront CAD quote with 30-minute free cancellation after acceptance",
+            "Before & after photo proof attached to your CRA-ready digital receipt",
+        ],
+    },
+    "lawn-mowing": {
+        "key": "lawn",
+        "title": "Lawn Mowing & Scheduled Lawn Maintenance in Canada",
+        "h1": "Lawn Mowing & Scheduled Lawn Maintenance",
+        "desc": "Book one-time lawn mowing or set up Weekly, Bi-Weekly, or Monthly scheduled lawn maintenance across Canada. Vetted local pros, upfront CAD pricing, pause or cancel anytime.",
+        "bullets": [
+            "One-time mow or automatic Weekly, Every 2 Weeks, or Monthly lawn plans",
+            "Pick your preferred day of the week and arrival window",
+            "Overgrown lawn & leaf cleanup add-ons available upfront",
+            "Pause, resume, or cancel scheduled lawn maintenance anytime",
+        ],
+    },
+    "yard-maintenance": {
+        "key": "yard",
+        "title": "Yard Maintenance & Seasonal Cleanup in Canada",
+        "h1": "Yard Maintenance & Seasonal Cleanup",
+        "desc": "Spring and fall yard cleanups, leaf clearing, debris haul-away, and overgrown yard restoration by vetted Canadian contractors with upfront CAD quotes.",
+        "bullets": [
+            "Spring thaw and fall leaf cleanup for front and back yards",
+            "Debris haul-away and overgrown brush clearing",
+            "Verified before & after photos on every completed job",
+            "Pay exact total via PayPal or never-expiring GroundWorkr Credits",
+        ],
+    },
+    "junk-removal": {
+        "key": "junk",
+        "title": "Junk Removal & Landfill Disposal in Canada",
+        "h1": "Junk Removal & Canadian Disposal",
+        "desc": "Book truck-equipped, vetted Canadian junk removal pros for garage cleanouts, furniture, mattresses, electronics, and appliances with transparent municipal disposal fees.",
+        "bullets": [
+            "Only verified truck-equipped contractors can accept Junk Removal jobs",
+            "Itemized Canadian municipal dumping fees (mattresses, electronics, appliances, tires, yard waste)",
+            "Basement, stairs, and heavy-item add-ons calculated upfront",
+            "100% of municipal disposal fees pass directly to the hauling contractor",
+        ],
+    },
+    "pressure-washing": {
+        "key": "pressure_wash",
+        "title": "Driveway, Patio & Deck Pressure Washing in Canada",
+        "h1": "Driveway, Patio & Siding Pressure Washing",
+        "desc": "Restore concrete driveways, walkways, patios, and siding with local Canadian pressure washing contractors. Instant CAD pricing and photo proof.",
+        "bullets": [
+            "Concrete driveways, interlock walkways, patios, and exterior siding",
+            "Optional oil stain and rust removal treatments",
+            "Upfront square-footage estimate in CAD before you book",
+            "Before & after photos verified on completion",
+        ],
+    },
+    "gutter-cleaning": {
+        "key": "gutter",
+        "title": "Gutter & Eavestrough Cleaning in Canada",
+        "h1": "Gutter & Eavestrough Cleaning",
+        "desc": "Keep eavestroughs and downspouts flowing before heavy rain and winter freeze-ups. Book vetted local gutter cleaning pros across Canada.",
+        "bullets": [
+            "Full eavestrough debris clearing and downspout flushing",
+            "Prevents ice dams, roof damage, and foundation water pooling",
+            "Upfront CAD pricing with 100% release if unaccepted",
+            "Photo proof of cleared gutters delivered with your digital receipt",
+        ],
+    },
+    "pet-waste-cleanup": {
+        "key": "pet_waste",
+        "title": "Yard Dog Poop & Pet Waste Cleanup in Canada",
+        "h1": "Yard Dog Poop & Pet Waste Cleanup",
+        "desc": "Fast, sanitary dog waste removal for backyards and snow-melt spring cleanups across Canada. Upfront CAD quotes and vetted local contractors.",
+        "bullets": [
+            "Thorough backyard pet waste scooping and bagged disposal",
+            "Ideal for spring thaw cleanups or busy multi-dog households",
+            "Gate notes & dog-in-yard instructions built right into booking",
+            "Before & after photo confirmation on every visit",
+        ],
+    },
+}
+
+_SEO_CITIES: dict[str, dict] = {
+    "edmonton": {"name": "Edmonton", "province": "Alberta", "abbr": "AB", "note": "Built for Edmonton's heavy winter snowfalls, spring thaws, and summer lawn season."},
+    "calgary": {"name": "Calgary", "province": "Alberta", "abbr": "AB", "note": "Fast snow clearing for Calgary Chinook freeze-thaw cycles, plus summer lawn and yard care."},
+    "toronto": {"name": "Toronto", "province": "Ontario", "abbr": "ON", "note": "On-demand driveway snow shoveling, scheduled lawn mowing, and junk removal across the GTA."},
+    "vancouver": {"name": "Vancouver", "province": "British Columbia", "abbr": "BC", "note": "Year-round lawn maintenance, gutter cleaning, pressure washing, and yard care for Metro Vancouver."},
+    "ottawa": {"name": "Ottawa", "province": "Ontario", "abbr": "ON", "note": "Reliable winter snow clearing, ice control, and seasonal property maintenance across Ottawa."},
+    "winnipeg": {"name": "Winnipeg", "province": "Manitoba", "abbr": "MB", "note": "Dependable snow shoveling for Winnipeg winters and scheduled lawn mowing all summer."},
+    "montreal": {"name": "Montreal", "province": "Quebec", "abbr": "QC", "note": "On-demand outdoor property services with upfront CAD pricing and PIPEDA / Law 25 privacy."},
+    "halifax": {"name": "Halifax", "province": "Nova Scotia", "abbr": "NS", "note": "Storm-ready snow removal, eavestrough cleaning, and lawn care across Halifax Regional Municipality."},
+}
+
+
+def _render_seo_page(title: str, description: str, canonical: str, h1: str, lead: str, bullets: list[str], cta_href: str, json_ld: dict) -> HTMLResponse:
+    svc_links = "".join(
+        f'<a href="/services/{escape(slug)}" style="color:#2F5233;text-decoration:none;font-weight:600;font-size:13px;">{escape(s["h1"])}</a>'
+        for slug, s in _SEO_SERVICES.items()
+    )
+    city_links = "".join(
+        f'<a href="/cities/{escape(slug)}" style="color:#2F5233;text-decoration:none;font-weight:600;font-size:13px;">{escape(c["name"])}, {escape(c["abbr"])}</a>'
+        for slug, c in _SEO_CITIES.items()
+    )
+    bullets_html = "".join(f"<li style='margin-bottom:10px;'>{escape(b)}</li>" for b in bullets)
+    ld_json = json.dumps(json_ld).replace("</", "<\\/")
+    html = f"""<!doctype html>
+<html lang="en-CA">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>{escape(title)} | GroundWorkr</title>
+  <meta name="description" content="{escape(description)}" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <link rel="canonical" href="{escape(canonical)}" />
+  <link rel="icon" type="image/png" href="/logo.png" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="GroundWorkr" />
+  <meta property="og:locale" content="en_CA" />
+  <meta property="og:url" content="{escape(canonical)}" />
+  <meta property="og:title" content="{escape(title)} | GroundWorkr" />
+  <meta property="og:description" content="{escape(description)}" />
+  <meta property="og:image" content="https://groundworkr.com/bg-groundworkr.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <script type="application/ld+json">{ld_json}</script>
+  <style>
+    body{{margin:0;font-family:-apple-system,BlinkMacSystemFont,'Plus Jakarta Sans','Segoe UI',sans-serif;background:#F6F7F4;color:#101812;line-height:1.6}}
+    header{{background:#2F5233;color:#fff;padding:18px 20px}}
+    .wrap{{max-width:920px;margin:0 auto;padding:0 20px}}
+    .nav{{display:flex;justify-content:space-between;align-items:center;gap:12px}}
+    .brand{{display:flex;align-items:center;gap:10px;color:#fff;text-decoration:none;font-weight:800;font-size:18px}}
+    .hero{{background:#fff;border:1px solid #E1E5DF;border-radius:18px;padding:32px;margin:28px 0;box-shadow:0 10px 30px rgba(16,24,18,.05)}}
+    h1{{margin:0 0 12px;font-size:32px;line-height:1.2;color:#162B19}}
+    .lead{{font-size:16px;color:#4B574E;margin:0 0 22px}}
+    .btn{{display:inline-block;background:#2F5233;color:#fff;text-decoration:none;font-weight:700;padding:13px 22px;border-radius:12px}}
+    .btn:hover{{background:#234026}}
+    .grid{{display:flex;flex-wrap:wrap;gap:14px;margin-top:12px}}
+    .card{{background:#fff;border:1px solid #E1E5DF;border-radius:16px;padding:24px;margin-bottom:20px}}
+    footer{{text-align:center;color:#5A655D;font-size:13px;padding:24px 20px 40px}}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="/"><img src="/logo.png" alt="GroundWorkr" style="width:30px;height:30px;border-radius:7px;" /><span>GroundWorkr</span></a>
+      <a href="{escape(cta_href)}" style="background:#fff;color:#2F5233;text-decoration:none;font-weight:700;padding:8px 14px;border-radius:10px;font-size:13px;">Get Instant Quote</a>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <div style="font-size:12px;font-weight:700;color:#2F5233;text-transform:uppercase;letter-spacing:.04em;margin-bottom:8px;">Canada Outdoor Property Services &middot; CAD Pricing</div>
+      <h1>{escape(h1)}</h1>
+      <p class="lead">{escape(lead)}</p>
+      <ul style="padding-left:20px;margin:0 0 24px;">{bullets_html}</ul>
+      <a class="btn" href="{escape(cta_href)}">Get Instant CAD Quote &amp; Book Now &rarr;</a>
+    </section>
+    <section class="card">
+      <h2 style="margin:0 0 8px;font-size:18px;color:#162B19;">All GroundWorkr Services</h2>
+      <div class="grid">{svc_links}</div>
+    </section>
+    <section class="card">
+      <h2 style="margin:0 0 8px;font-size:18px;color:#162B19;">Serving Canadian Cities</h2>
+      <div class="grid">{city_links}</div>
+    </section>
+  </main>
+  <footer>&copy; 2026 GroundWorkr &middot; Operated by SargTech Group &middot; <a href="/" style="color:#2F5233;">Home</a> &middot; <a href="/terms" style="color:#2F5233;">Terms &amp; Privacy</a></footer>
+</body>
+</html>"""
+    return HTMLResponse(html, headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/robots.txt", include_in_schema=False)
+async def robots_txt():
+    body = (
+        "User-agent: *\n"
+        "Allow: /\n"
+        "Allow: /terms\n"
+        "Allow: /services/\n"
+        "Allow: /cities/\n"
+        "Disallow: /api/\n"
+        "Disallow: /staff\n"
+        "Disallow: /admin\n"
+        "Disallow: /client/\n"
+        "Disallow: /contractor/\n"
+        "Sitemap: https://groundworkr.com/sitemap.xml\n"
+    )
+    return Response(content=body, media_type="text/plain", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/sitemap.xml", include_in_schema=False)
+async def sitemap_xml():
+    today = now().date().isoformat()
+    urls = [
+        ("https://groundworkr.com/", "daily", "1.0"),
+        ("https://groundworkr.com/terms", "monthly", "0.4"),
+    ]
+    for slug in _SEO_SERVICES:
+        urls.append((f"https://groundworkr.com/services/{slug}", "weekly", "0.9"))
+    for slug in _SEO_CITIES:
+        urls.append((f"https://groundworkr.com/cities/{slug}", "weekly", "0.8"))
+    items = "".join(
+        f"<url><loc>{loc}</loc><lastmod>{today}</lastmod><changefreq>{freq}</changefreq><priority>{prio}</priority></url>"
+        for loc, freq, prio in urls
+    )
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{items}</urlset>'
+    return Response(content=xml, media_type="application/xml", headers={"Cache-Control": "public, max-age=3600"})
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon_ico():
+    logo_file = ROOT_DIR / "admin" / "logo.png"
+    if logo_file.is_file():
+        return FileResponse(logo_file, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    raise HTTPException(404, "Not found")
+
+
+@app.get("/services/{slug}", include_in_schema=False, response_class=HTMLResponse)
+async def seo_service_page(slug: str):
+    svc = _SEO_SERVICES.get(slug.lower())
+    if not svc:
+        raise HTTPException(404, "Service not found")
+    canonical = f"https://groundworkr.com/services/{slug.lower()}"
+    ld = {
+        "@context": "https://schema.org",
+        "@type": "Service",
+        "name": svc["h1"],
+        "description": svc["desc"],
+        "url": canonical,
+        "provider": {"@type": "Organization", "name": "GroundWorkr", "url": "https://groundworkr.com/"},
+        "areaServed": {"@type": "Country", "name": "Canada"},
+    }
+    return _render_seo_page(svc["title"], svc["desc"], canonical, svc["h1"], svc["desc"], svc["bullets"], f"/?service={svc['key']}#book", ld)
+
+
+@app.get("/cities/{slug}", include_in_schema=False, response_class=HTMLResponse)
+async def seo_city_page(slug: str):
+    city = _SEO_CITIES.get(slug.lower())
+    if not city:
+        raise HTTPException(404, "City not found")
+    canonical = f"https://groundworkr.com/cities/{slug.lower()}"
+    title = f"Snow Shoveling, Lawn Mowing & Yard Services in {city['name']}, {city['abbr']}"
+    desc = f"Book vetted local contractors in {city['name']}, {city['province']} for snow shoveling, lawn mowing, scheduled lawn maintenance, junk removal, pressure washing, gutter cleaning, and pet waste cleanup."
+    bullets = [
+        city["note"],
+        f"Local vetted contractors across {city['name']} with upfront CAD quotes",
+        "Scheduled Weekly, Bi-Weekly, or Monthly Lawn Maintenance plans available",
+        "Before & after photo proof and CRA-ready digital receipts on every completed job",
+    ]
+    ld = {
+        "@context": "https://schema.org",
+        "@type": "HomeAndConstructionBusiness",
+        "name": f"GroundWorkr {city['name']}",
+        "description": desc,
+        "url": canonical,
+        "image": "https://groundworkr.com/bg-groundworkr.jpg",
+        "currenciesAccepted": "CAD",
+        "areaServed": {"@type": "City", "name": f"{city['name']}, {city['province']}, Canada"},
+    }
+    return _render_seo_page(title, desc, canonical, f"Outdoor Property Services in {city['name']}, {city['abbr']}", desc, bullets, "/#book", ld)
+
+
 @app.get("/staff", include_in_schema=False)
 async def staff_portal_page():
     return _render_portal_html("staff")

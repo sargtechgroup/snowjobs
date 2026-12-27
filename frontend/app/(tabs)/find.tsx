@@ -226,10 +226,18 @@ export default function FindScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      if (approved && isOnline) load(filter);
-      else if (!approved) refresh();
+      if (approved && isOnline) {
+        (async () => {
+          const live = await fetchCurrentCoords();
+          const useC = live || coords;
+          if (live) setCoords(live);
+          await load(filter, useC, radiusKm);
+        })();
+      } else if (!approved) {
+        refresh();
+      }
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [load, filter, approved, isOnline]),
+    }, [load, filter, approved, isOnline, radiusKm]),
   );
 
   const openJob = useCallback((id: string) => router.push(`/job/${id}`), [router]);
@@ -258,10 +266,13 @@ export default function FindScreen() {
   const tierCutoff = delayMin > 0 ? new Date(Date.now() - delayMin * 60 * 1000).toISOString() : "";
   const early = hasPriority ? [] : (jobs ?? []).filter((j) => !!tierCutoff && j.created_at > tierCutoff && !j.offered_to?.includes(user?.user_id ?? ""));
   const withinRadius = (jobs ?? []).filter((j) => {
-    if (!coords) return true;
+    if (!coords) return false;
     const dk = distKm(j);
-    return dk == null || dk <= radiusKm;
+    return dk != null && dk <= radiusKm;
   });
+  const nearbySurgeZones = coords
+    ? surgeZones.filter((z) => kmBetween(coords, { lat: z.lat, lng: z.lng }) <= Math.max(radiusKm * 2, 150))
+    : [];
   const visible = withinRadius.filter((j) => !early.includes(j));
   const sorted = coords ? [...visible].sort((a, b) => (distKm(a) ?? Infinity) - (distKm(b) ?? Infinity)) : visible;
 
@@ -310,7 +321,7 @@ export default function FindScreen() {
     <View style={{ flex: 1, backgroundColor: colors.surface }} testID="find-screen">
       {/* Full-screen background map */}
       <View style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
-        <JobsMap pins={isOnline ? mapPins : []} zones={surgeZones} workRadius={workRadiusOverlay} onSelect={(id) => id && openJob(id)} fullScreen />
+        <JobsMap pins={isOnline ? mapPins : []} zones={isOnline ? nearbySurgeZones : []} workRadius={workRadiusOverlay} onSelect={(id) => id && openJob(id)} fullScreen />
       </View>
 
       {/* Floating top overlay: Go Online + Radius (10km/30km/100km) + Service filters */}

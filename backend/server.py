@@ -2446,10 +2446,36 @@ JOB_FIELDS = {"_id": 0, "receipt_token": 0, "chat_read": 0}  # the receipt photo
 
 
 async def geocode(address: str) -> Optional[tuple[float, float]]:
+    q = (address or "").strip()
+    if len(q) < 3:
+        return None
+    # 1) ArcGIS World Geocoder (locked to Canada when _CANADA_ONLY)
     try:
         async with httpx.AsyncClient(timeout=6) as c:
+            r = await c.get(
+                "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates",
+                params={
+                    "SingleLine": q,
+                    "sourceCountry": "CAN" if _CANADA_ONLY else "CAN,USA",
+                    "f": "json",
+                    "maxLocations": 1,
+                },
+            )
+            if r.status_code == 200:
+                cands = r.json().get("candidates") or []
+                if cands and cands[0].get("location"):
+                    loc = cands[0]["location"]
+                    return float(loc["y"]), float(loc["x"])
+    except Exception:
+        pass
+    # 2) Nominatim fallback (also locked to Canada when _CANADA_ONLY)
+    try:
+        params = {"q": q, "format": "json", "limit": 1}
+        if _CANADA_ONLY:
+            params["countrycodes"] = "ca"
+        async with httpx.AsyncClient(timeout=6) as c:
             r = await c.get("https://nominatim.openstreetmap.org/search",
-                            params={"q": address, "format": "json", "limit": 1},
+                            params=params,
                             headers={"User-Agent": "GroundWorkr/1.0"})
         hit = r.json()[0]
         return float(hit["lat"]), float(hit["lon"])
@@ -2789,21 +2815,30 @@ async def open_jobs(
     if service:
         q["service"] = service
     items = await db.jobs.find(q, JOB_FIELDS).sort("created_at", -1).to_list(200)
-    # Apply work radius filter (10km / 30km / 100km) when contractor coordinates + radius are supplied
-    eff_lat = lat if lat is not None else user.get("last_lat")
-    eff_lng = lng if lng is not None else user.get("last_lng")
-    eff_rad = radius_km if radius_km in (10, 30, 100) else None
+    # In Canada-only mode, never expose jobs located outside Canada (e.g. legacy US coordinates)
+    if _CANADA_ONLY:
+        items = [
+            j for j in items
+            if j.get("lat") is not None and j.get("lng") is not None
+            and 41.6 <= float(j["lat"]) <= 83.5 and -141.5 <= float(j["lng"]) <= -52.0
+        ]
+    # Apply strict work radius filter (10km / 30km / 100km) using live GPS, saved last GPS, or contractor home address
+    home = user.get("home_address") or {}
+    eff_lat = lat if lat is not None else (user.get("last_lat") if user.get("last_lat") is not None else home.get("lat"))
+    eff_lng = lng if lng is not None else (user.get("last_lng") if user.get("last_lng") is not None else home.get("lng"))
+    eff_rad = radius_km if radius_km in (10, 30, 100) else (int(user.get("work_radius_km")) if user.get("work_radius_km") in (10, 30, 100) else 30)
     if eff_lat is not None and eff_lng is not None:
         filtered = []
         for j in items:
             if j.get("lat") is not None and j.get("lng") is not None:
                 d_km = round(_haversine_km(float(eff_lat), float(eff_lng), float(j["lat"]), float(j["lng"])), 1)
                 j["distance_km"] = d_km
-                if eff_rad is None or d_km <= eff_rad:
+                if d_km <= eff_rad:
                     filtered.append(j)
-            elif eff_rad is None:
-                filtered.append(j)
+        filtered.sort(key=lambda x: x.get("distance_km", 999999))
         items = filtered
+    else:
+        items = []
     # Apply active geographic surge zones to open jobs on the contractor map (scaling both 70% contractor payout & 30% platform fee).
     now_iso = now().isoformat()
     zones = [z for z in await db.surge_zones.find({}, {"_id": 0}).to_list(200) if (z.get("expires_at") or "") > now_iso]

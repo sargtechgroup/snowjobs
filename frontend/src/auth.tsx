@@ -201,7 +201,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     try {
       const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl, {
-        preferEphemeralSession: false,
+        preferEphemeralSession: true,
       });
       const url = (result.type === "success" ? result.url : null) || captured;
       const sid = extractSessionId(url);

@@ -479,7 +479,7 @@ async def google_start(return_uri: str, request: Request):
                                      "redirect_uri": redirect_uri, "expires_at": now() + timedelta(minutes=10)})
     res = RedirectResponse("https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
         "client_id": client_id, "redirect_uri": redirect_uri, "response_type": "code", "scope": "openid email profile",
-        "state": state, "nonce": nonce, "prompt": "select_account"}), 302)
+        "state": state, "nonce": nonce, "prompt": "select_account consent"}), 302)
     res.set_cookie("google_state", state, max_age=600, path="/", secure=(scheme == "https"), httponly=True, samesite="lax")
     return res
 

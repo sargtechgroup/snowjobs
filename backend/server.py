@@ -92,6 +92,18 @@ async def ensure_indexes() -> None:
                 logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
 
 
+_OPERATING_REGION = (os.environ.get("OPERATING_REGION") or "CA").strip().upper()
+_CANADA_ONLY = _OPERATING_REGION == "CA"
+_DEFAULT_CURRENCY = "cad" if _CANADA_ONLY else "usd"
+_CA_PROVINCES = ("BC", "AB", "SK", "MB", "ON", "QC", "NB", "NS", "PE", "NL", "YT", "NT", "NU")
+
+
+def _active_forecast_hubs() -> list[dict]:
+    if _CANADA_ONLY:
+        return [h for h in FORECAST_HUBS if any(h["name"].endswith(f", {p}") for p in _CA_PROVINCES)]
+    return list(FORECAST_HUBS)
+
+
 _DISABLE_DOCS = (os.environ.get("DISABLE_PUBLIC_DOCS") or "").strip().lower() == "true"
 app = FastAPI(
     docs_url=None if _DISABLE_DOCS else "/docs",
@@ -955,7 +967,7 @@ async def export_my_personal_data(user=Depends(current_user)):
     my_txs = await db.payment_transactions.find({"user_id": uid}, {"_id": 0}).to_list(500)
     return {
         "exported_at": now().isoformat(),
-        "compliance_standards": ["Canada PIPEDA", "Quebec Law 25", "USA CCPA/CPRA"],
+        "compliance_standards": ["Canada PIPEDA", "Quebec Law 25", "Canada CASL"] if _CANADA_ONLY else ["Canada PIPEDA", "Quebec Law 25", "USA CCPA/CPRA"],
         "profile": prof,
         "jobs": my_jobs,
         "transactions": my_txs,
@@ -1042,7 +1054,7 @@ async def _credit_rc_wallet_once(user_id: str, amount_cents: int, tx_id: str, pr
         "user_id": user_id,
         "job_id": None,
         "amount_cents": amount_cents,
-        "currency": "usd",
+        "currency": _DEFAULT_CURRENCY,
         "kind": f"revenuecat_credits ({product_id})",
         "status": "completed",
         "payment_status": "paid",
@@ -1100,7 +1112,9 @@ async def get_wallet(user=Depends(current_user)):
     return {
         "provider": "hybrid",
         "credits": bal,
-        "credit_rate_usd": 1.0,
+        "credit_rate_cad": 1.0,
+        "currency": _DEFAULT_CURRENCY.upper(),
+        "operating_region": _OPERATING_REGION,
         "credits_never_expire": True,
         "balance_cents": bal_c,
         "balance": bal,
@@ -1560,7 +1574,7 @@ async def hold_card(job: dict, amount_cents: int, method: Optional[str] = None) 
         pi_id = f"rc_hold_{uuid.uuid4().hex[:16]}"
         await db.payment_transactions.insert_one({
             "session_id": pi_id, "stripe_payment_intent_id": pi_id, "user_id": job["customer_id"], "job_id": job["id"],
-            "amount_cents": amount_cents, "currency": "usd", "kind": "revenuecat_credits_hold", "status": "authorized", "payment_status": "held",
+            "amount_cents": amount_cents, "currency": _DEFAULT_CURRENCY, "kind": "revenuecat_credits_hold", "status": "authorized", "payment_status": "held",
             "created_at": now(), "updated_at": now()})
         return pi_id
     cust, pm = await card_for(customer, method="card")
@@ -1568,13 +1582,13 @@ async def hold_card(job: dict, amount_cents: int, method: Optional[str] = None) 
         pi_id = f"pi_sandbox_hold_{uuid.uuid4().hex[:16]}"
         await db.payment_transactions.insert_one({
             "session_id": pi_id, "stripe_payment_intent_id": pi_id, "user_id": job["customer_id"], "job_id": job["id"],
-            "amount_cents": amount_cents, "currency": "usd", "kind": "hold (sandbox)", "status": "authorized", "payment_status": "held",
+            "amount_cents": amount_cents, "currency": _DEFAULT_CURRENCY, "kind": "hold (sandbox)", "status": "authorized", "payment_status": "held",
             "created_at": now(), "updated_at": now()})
         return pi_id
     stripe_ready()
     try:
         pi = await run_in_threadpool(lambda: stripe.PaymentIntent.create(
-            amount=amount_cents, currency="usd", customer=cust, payment_method=pm,
+            amount=amount_cents, currency=_DEFAULT_CURRENCY, customer=cust, payment_method=pm,
             off_session=True, confirm=True, capture_method="manual",
             transfer_group=job["id"], description=f"{job['service_label']} – {job['address']} (hold)",
             metadata={"job_id": job["id"], "user_id": job["customer_id"], "kind": "hold"}))
@@ -1585,7 +1599,7 @@ async def hold_card(job: dict, amount_cents: int, method: Optional[str] = None) 
         raise HTTPException(402, "Could not place authorization hold on your card.")
     await db.payment_transactions.insert_one({
         "session_id": pi.id, "stripe_payment_intent_id": pi.id, "user_id": job["customer_id"], "job_id": job["id"],
-        "amount_cents": amount_cents, "currency": "usd", "kind": "hold", "status": "authorized", "payment_status": "held",
+        "amount_cents": amount_cents, "currency": _DEFAULT_CURRENCY, "kind": "hold", "status": "authorized", "payment_status": "held",
         "created_at": now(), "updated_at": now()})
     return pi.id
 
@@ -1685,7 +1699,7 @@ async def charge(job: dict, amount_cents: int, what: str) -> str:
         pi_id = f"rc_chg_{uuid.uuid4().hex[:16]}"
         await db.payment_transactions.insert_one({
             "session_id": pi_id, "stripe_payment_intent_id": pi_id, "user_id": job["customer_id"], "job_id": job["id"],
-            "amount_cents": amount_cents, "currency": "usd", "kind": f"revenuecat_{what}", "status": "completed", "payment_status": "paid",
+            "amount_cents": amount_cents, "currency": _DEFAULT_CURRENCY, "kind": f"revenuecat_{what}", "status": "completed", "payment_status": "paid",
             "created_at": now(), "updated_at": now()})
         await db.jobs.update_one({"id": job["id"]}, {"$push": {"payment_intents": {"id": pi_id, "amount_cents": amount_cents}}})
         return pi_id
@@ -1694,14 +1708,14 @@ async def charge(job: dict, amount_cents: int, what: str) -> str:
         pi_id = f"pi_sandbox_{uuid.uuid4().hex[:16]}"
         await db.payment_transactions.insert_one({
             "session_id": pi_id, "stripe_payment_intent_id": pi_id, "user_id": job["customer_id"], "job_id": job["id"],
-            "amount_cents": amount_cents, "currency": "usd", "kind": f"{what} (sandbox)", "status": "completed", "payment_status": "paid",
+            "amount_cents": amount_cents, "currency": _DEFAULT_CURRENCY, "kind": f"{what} (sandbox)", "status": "completed", "payment_status": "paid",
             "created_at": now(), "updated_at": now()})
         await db.jobs.update_one({"id": job["id"]}, {"$push": {"payment_intents": {"id": pi_id, "amount_cents": amount_cents}}})
         return pi_id
     stripe_ready()
     try:
         pi = await run_in_threadpool(lambda: stripe.PaymentIntent.create(
-            amount=amount_cents, currency="usd", customer=cust, payment_method=pm, off_session=True, confirm=True,
+            amount=amount_cents, currency=_DEFAULT_CURRENCY, customer=cust, payment_method=pm, off_session=True, confirm=True,
             transfer_group=job["id"], description=f"{job['service_label']} – {job['address']} ({what})",
             metadata={"job_id": job["id"], "user_id": job["customer_id"]}))
     except stripe.StripeError as e:
@@ -1711,7 +1725,7 @@ async def charge(job: dict, amount_cents: int, what: str) -> str:
         raise HTTPException(402, "The client's card could not be charged")
     await db.payment_transactions.insert_one({
         "session_id": pi.id, "stripe_payment_intent_id": pi.id, "user_id": job["customer_id"], "job_id": job["id"],
-        "amount_cents": amount_cents, "currency": "usd", "kind": what, "status": "completed", "payment_status": "paid",
+        "amount_cents": amount_cents, "currency": _DEFAULT_CURRENCY, "kind": what, "status": "completed", "payment_status": "paid",
         "created_at": now(), "updated_at": now()})
     await db.jobs.update_one({"id": job["id"]}, {"$push": {"payment_intents": {"id": pi.id, "amount_cents": amount_cents}}})
     return pi.id
@@ -1732,7 +1746,7 @@ async def refund(job: dict, amount_cents: Optional[int] = None) -> None:
                 "user_id": job["customer_id"],
                 "job_id": job["id"],
                 "amount_cents": -amt,
-                "currency": "usd",
+                "currency": _DEFAULT_CURRENCY,
                 "kind": "revenuecat_refund",
                 "status": "refunded",
                 "payment_status": "refunded",
@@ -1746,7 +1760,7 @@ async def refund(job: dict, amount_cents: Optional[int] = None) -> None:
                 "user_id": job["customer_id"],
                 "job_id": job["id"],
                 "amount_cents": -amt,
-                "currency": "usd",
+                "currency": _DEFAULT_CURRENCY,
                 "kind": "refund (sandbox)",
                 "status": "refunded",
                 "payment_status": "refunded",
@@ -1845,7 +1859,7 @@ async def address_autocomplete(q: str = ""):
                     "q": query,
                     "format": "json",
                     "addressdetails": 1,
-                    "countrycodes": "ca,us",
+                    "countrycodes": "ca" if _CANADA_ONLY else "ca,us",
                     "limit": 6,
                 },
                 headers={"User-Agent": "GroundWorkr/1.0 (https://groundworkr.com)"},
@@ -2277,7 +2291,7 @@ async def auto_surge_check(force: bool = False) -> dict:
     hours = int(cfg.get("hours") or 12)
     ai_on = cfg.get("ai_enabled", True)
 
-    points = list(FORECAST_HUBS)
+    points = _active_forecast_hubs()
     recent_jobs = await db.jobs.find({"lat": {"$ne": None}, **LIVE}, {"_id": 0, "lat": 1, "lng": 1, "address": 1}).sort("created_at", -1).to_list(30)
     for j in recent_jobs:
         lat, lng = float(j["lat"]), float(j["lng"])
@@ -3714,7 +3728,7 @@ async def send_to_bank(user: dict, jobs: list[dict]) -> bool:
     try:
         stripe_ready()
         tr = await run_in_threadpool(lambda: stripe.Transfer.create(
-            amount=sum(cents(j["contractor_share"]) for j in jobs), currency="usd",
+            amount=sum(cents(j["contractor_share"]) for j in jobs), currency=_DEFAULT_CURRENCY,
             destination=user["stripe_account_id"], metadata={"user_id": user["user_id"], "jobs": str(len(ids))}))
     except (HTTPException, stripe.StripeError) as e:
         logger.warning("transfer for %s failed: %s", user["user_id"], e)
@@ -4515,7 +4529,7 @@ async def owner_security_compliance(request: Request, user=Depends(current_user)
     else:
         add_sec("payments", "Payment Gateway (Stripe)", "pass" if _has_real_stripe_key() else "warn", "ok" if _has_real_stripe_key() else "high", "Stripe live/test key configured." if _has_real_stripe_key() else "Stripe placeholder key detected.")
 
-    # ---------------- 2. CANADA & USA COMPLIANCE CHECKS ----------------
+    # ---------------- 2. CANADA OPERATIONAL COMPLIANCE CHECKS ----------------
     comp_checks = []
     def add_comp(key, region, title, status, detail, action=""):
         comp_checks.append({"key": key, "region": region, "title": title, "status": status, "detail": detail, "action": action})
@@ -4525,7 +4539,7 @@ async def owner_security_compliance(request: Request, user=Depends(current_user)
     with_terms = sum(1 for u in all_users if u.get("terms_accepted_at") and u.get("age_confirmed"))
     terms_ok = total_real_users == 0 or with_terms == total_real_users
     add_comp(
-        "terms_age", "CA & US", "18+ Age Verification & Terms Audit Trail",
+        "terms_age", "Canada", "18+ Age Verification & Terms Audit Trail",
         "pass" if terms_ok else "warn",
         f"{with_terms}/{total_real_users} real user accounts have recorded 18+ confirmation, terms version, timestamp, and IP.",
         "" if terms_ok else "Require legacy/Google accounts to accept Terms on next sign-in.",
@@ -4536,37 +4550,37 @@ async def owner_security_compliance(request: Request, user=Depends(current_user)
         "pipeda", "Canada", "PIPEDA & Quebec Law 25 (Privacy & Data Rights)",
         "pass",
         "Terms/Privacy published at /terms, TLS in transit, scrypt password hashing, and self-service personal data export live at GET /api/profile/me/export.",
-        "Designate a Privacy Officer contact email on /terms (e.g. privacy@groundworkr.com) and maintain a breach-response log (mandatory under PIPEDA/Law 25).",
+        "Designate a Privacy Officer email on /terms (e.g. privacy@groundworkr.com) and maintain a breach log (mandatory under PIPEDA & Law 25).",
     )
 
-    # 3) USA CCPA / CPRA (California & US States)
+    # 3) Canada CASL (Anti-Spam Legislation)
     add_comp(
-        "ccpa", "USA", "CCPA / CPRA (US State Consumer Privacy)",
-        "pass",
-        "Users can view/edit their own profile (/api/profile/me) and export all personal data (/api/profile/me/export). No personal data is sold to third parties.",
-        "Keep a self-service or emailed account deletion workflow within 45 days of request.",
-    )
-
-    # 4) Canada CASL & USA CAN-SPAM
-    add_comp(
-        "casl", "CA & US", "CASL (Canada Anti-Spam) & CAN-SPAM (USA)",
+        "casl", "Canada", "CASL (Canada's Anti-Spam Legislation)",
         "pass" if has_smtp else "warn",
         "Transactional emails only (receipts, password resets, 2FA). " + ("Mail server configured." if has_smtp else "No SMTP/Resend configured yet for receipts & resets."),
-        "" if has_smtp else "Configure SMTP_HOST/SMTP_USER/SMTP_PASS or RESEND_API_KEY in Azure; obtain explicit opt-in before sending marketing emails.",
+        "" if has_smtp else "Configure SMTP_HOST/SMTP_USER/SMTP_PASS or RESEND_API_KEY in Azure; obtain express opt-in before sending promotional emails.",
     )
 
-    # 5) Independent Contractor Classification (CRA Canada & IRS / DOL USA)
+    # 4) Canada-Only Operating Region & CAD Currency
+    add_comp(
+        "region_ca", "Canada", "Canada-Only Launch Lock & CAD Currency",
+        "pass" if _CANADA_ONLY else "warn",
+        f"Operating region locked to {_OPERATING_REGION} with {_DEFAULT_CURRENCY.upper()} billing and Canadian-only address autocomplete.",
+        "" if _CANADA_ONLY else "Set OPERATING_REGION=CA in Azure to restrict strictly to Canada.",
+    )
+
+    # 5) Independent Contractor Classification (CRA Canada)
     contractors = [u for u in all_users if u.get("role") == "contractor" or u.get("vetting_status") in ("pending", "approved", "rejected")]
     approved_pros = [u for u in contractors if u.get("vetting_status") == "approved"]
     signed_ic = sum(1 for u in approved_pros if u.get("independent_contractor_ack_at") or (u.get("vetting") or {}).get("agreed_independent"))
     add_comp(
-        "ic_class", "CA & US", "Independent Contractor Classification (CRA & IRS)",
+        "ic_class", "Canada", "CRA Independent Contractor Classification",
         "pass" if (len(approved_pros) == 0 or signed_ic == len(approved_pros)) else "warn",
-        f"{signed_ic}/{len(approved_pros)} approved contractors have signed the Independent Contractor Acknowledgment & set their own schedule/equipment.",
-        "Never mandate fixed shifts or uniforms; contractors remain free to accept/decline any job.",
+        f"{signed_ic}/{len(approved_pros)} approved contractors have signed the Independent Contractor Acknowledgment & supply their own tools/schedule.",
+        "Keep contractors free to accept/decline any job with no mandatory shifts or uniforms (key CRA independent contractor criteria).",
     )
 
-    # 6) Tax Reporting Watchlist: CRA T4A ($500 CAD) & IRS 1099-NEC ($600 USD)
+    # 6) Tax Reporting Watchlist: CRA T4A ($500 CAD)
     pro_earnings_map: dict[str, dict] = {}
     for j in real_jobs:
         if j.get("status") == "completed" and j.get("contractor_id"):
@@ -4579,44 +4593,43 @@ async def owner_security_compliance(request: Request, user=Depends(current_user)
             {
                 **r,
                 "cra_t4a_required": r["total_payout"] >= 500.0,
-                "irs_1099_required": r["total_payout"] >= 600.0,
             }
             for r in pro_earnings_map.values()
             if r["total_payout"] >= 400.0
         ],
         key=lambda x: -x["total_payout"],
     )
-    need_tax = sum(1 for r in tax_watchlist if r["cra_t4a_required"] or r["irs_1099_required"])
+    need_tax = sum(1 for r in tax_watchlist if r["cra_t4a_required"])
     add_comp(
-        "tax_slips", "CA & US", "Tax Reporting Thresholds (CRA T4A ≥ $500 / IRS 1099-NEC ≥ $600)",
+        "tax_slips", "Canada", "CRA T4A Tax Slip Threshold (≥ $500 CAD/year)",
         "pass" if need_tax == 0 else "warn",
-        f"{need_tax} contractor(s) have crossed the $500 CRA T4A or $600 IRS 1099-NEC annual payout threshold.",
-        "Collect W-9 (US) or SIN/BN (Canada) before issuing year-end 1099-NEC (Jan 31) / T4A (Feb 28) slips.",
+        f"{need_tax} contractor(s) have reached the $500 CAD annual CRA T4A payout reporting threshold.",
+        "Collect contractor SIN or Business Number (BN) before issuing year-end T4A slips (due Feb 28).",
     )
 
     # 7) Commercial General Liability Insurance (COI)
     insured_pros = sum(1 for u in approved_pros if (u.get("vetting") or {}).get("coi_photo"))
     add_comp(
-        "insurance_coi", "CA & US", "Contractor Liability Insurance (COI) Coverage",
+        "insurance_coi", "Canada", "Commercial General Liability Insurance (COI)",
         "pass" if (len(approved_pros) == 0 or insured_pros == len(approved_pros)) else "warn",
         f"{insured_pros}/{len(approved_pros)} approved contractors have uploaded a Certificate of Insurance (Insured badge).",
-        "Maintain platform Contingent General Liability coverage and encourage COI uploads for higher-risk services (pressure washing, gutters, snow, junk).",
+        "Carry Canadian Contingent General Liability coverage for SargTech Group and encourage COI uploads for higher-risk services.",
     )
 
-    # 8) Equipment & Safety Verification (Truck for Junk, Ladders, etc.)
+    # 8) Equipment & Provincial WCB/WSIB Safety
     eq_declared = sum(1 for u in approved_pros if len(u.get("equipment") or []) > 0)
     add_comp(
-        "equipment_safety", "CA & US", "Equipment & Job Safety Enforcement",
+        "equipment_safety", "Canada", "Equipment & Provincial WCB / WSIB Safety",
         "pass" if (len(approved_pros) == 0 or eq_declared == len(approved_pros)) else "warn",
-        f"{eq_declared}/{len(approved_pros)} approved contractors have declared their equipment. Junk Removal strictly enforces truck ownership on backend.",
-        "Ensure contractors verify WCB/WSIB (Canada) or Workers' Comp exemption (US) where required by province/state.",
+        f"{eq_declared}/{len(approved_pros)} approved contractors have declared equipment. Junk Removal enforces truck ownership on backend.",
+        "Verify provincial WCB / WSIB independent operator clearance where required (e.g. Ontario WSIB, Alberta WCB, WorkSafeBC).",
     )
 
-    # 9) Consumer Protection & Pricing Transparency (FTC / Competition Bureau Canada)
+    # 9) Competition Bureau Canada & Provincial Consumer Protection
     add_comp(
-        "consumer_prot", "CA & US", "Transparent Pricing & Cancellation Protection (FTC / Competition Bureau)",
+        "consumer_prot", "Canada", "Competition Bureau Canada & Transparent Pricing",
         "pass",
-        "Upfront itemized quotes shown before booking, 30-min free cancellation window, 100% release on unaccepted jobs, and 100% post-job tips clearly disclosed.",
+        "Upfront itemized CAD quotes shown before booking, 30-min free cancellation, 100% release on unaccepted jobs, never-expiring credits, and 100% post-job tips.",
         "",
     )
 
@@ -4624,7 +4637,7 @@ async def owner_security_compliance(request: Request, user=Depends(current_user)
     comp_jobs = [j for j in real_jobs if j.get("status") == "completed"]
     with_photos = sum(1 for j in comp_jobs if j.get("before_photo") and j.get("after_photo"))
     add_comp(
-        "receipts_proof", "CA & US", "Compliant Receipts & Before/After Photo Proof",
+        "receipts_proof", "Canada", "CRA-Ready Digital Receipts & Before/After Photo Proof",
         "pass" if (len(comp_jobs) == 0 or with_photos == len(comp_jobs)) else "warn",
         f"{with_photos}/{len(comp_jobs)} completed jobs have both Before and After photo proof attached to their digital receipt.",
         "",
@@ -4634,18 +4647,18 @@ async def owner_security_compliance(request: Request, user=Depends(current_user)
     open_disputes = sum(1 for j in real_jobs if (j.get("dispute") or {}).get("status") == "open")
     flagged_pros = sum(1 for u in approved_pros if u.get("admin_review_required") or u.get("contractor_paused"))
     add_comp(
-        "governance", "CA & US", "Dispute Resolution & Rating Governance",
+        "governance", "Canada", "Dispute Resolution & Rating Governance",
         "pass" if (open_disputes == 0 and flagged_pros == 0) else "warn",
         f"{open_disputes} open job dispute(s) and {flagged_pros} contractor(s) flagged for rating review (≤4.5★ / ≤4.0★ / ≤3.5★ auto-pause).",
         "Review flagged items in the Jobs & Disputes and Contractors tabs." if (open_disputes or flagged_pros) else "",
     )
 
-    # 12) Cross-Border Business & Sales Tax Checklist (Canada GST/HST + US EIN/Sales Tax)
+    # 12) Canadian Business & GST/HST Registration Checklist
     add_comp(
-        "cross_border_tax", "CA & US", "Business Registration, GST/HST & US Sales Tax Checklist",
+        "canada_gst", "Canada", "CRA Business Number, GST/HST & Provincial Tax Checklist",
         "warn",
-        "Operational checklist for SargTech Group operating across Canada & USA.",
-        "1) Register CRA Business Number + GST/HST account (mandatory once >$30,000 CAD/yr) & PST/QST where applicable. 2) Register US EIN & check state sales tax nexus for landscaping/snow services. 3) Keep CAD/USD accounting separated in bookkeeping.",
+        "Operational filing checklist for SargTech Group launching in Canada.",
+        "1) Register a CRA Business Number (BN). 2) Register for GST/HST once gross taxable revenue exceeds $30,000 CAD over 4 quarters (and PST/QST if operating in BC/SK/MB/QC). 3) Display your GST/HST number on receipts once registered.",
     )
 
     def _score(items):
@@ -4890,7 +4903,7 @@ FORECAST_HUBS = [
 async def owner_surge_forecast(user=Depends(current_user)):
     """48-hour snowfall & storm warning scan across Canada & USA — returns ONLY cities with snowfall or a storm warning."""
     require_staff_or_owner(user)
-    points = list(FORECAST_HUBS)
+    points = _active_forecast_hubs()
     recent_jobs = await db.jobs.find(LIVE, {"_id": 0, "lat": 1, "lng": 1, "address": 1}).sort("created_at", -1).to_list(30)
     for j in recent_jobs:
         if j.get("lat") is None or j.get("lng") is None:

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GroundWorkr — On-Demand Snow, Lawn &amp; Outdoor Property Services</title>
-  <meta name="description" content="Book vetted, insured local contractors for snow shoveling, lawn mowing, yard maintenance, junk removal, pressure washing, gutter cleaning, and pet waste cleanup across Canada & the USA." />
+  <meta name="description" content="Book vetted, insured local contractors for snow shoveling, lawn mowing, yard maintenance, junk removal, pressure washing, gutter cleaning, and pet waste cleanup across Canada." />
   <link rel="icon" type="image/png" href="/logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -807,7 +807,7 @@
     <section class="hero-band" id="book">
       <div class="hero-inner">
         <div class="hero-copy">
-          <div class="hero-pill">Canada &amp; USA &middot; All-Season Outdoor Marketplace</div>
+          <div class="hero-pill">Canada &middot; All-Season Outdoor Marketplace</div>
           <h1>Snow, lawn &amp; yard work. Done, proven, paid.</h1>
           <p class="lead">
             Get an instant per-square-foot quote in seconds, book a vetted local contractor online,
@@ -875,7 +875,7 @@
                 <span>Service Address</span>
                 <span id="addrVerifiedTag" class="addr-verified" style="display:none;">&#10003; Verified</span>
               </label>
-              <input id="bookAddress" type="text" placeholder="Start typing your street address..." autocomplete="off" />
+              <input id="bookAddress" type="text" placeholder="Start typing your Canadian street address..." autocomplete="off" />
               <div id="addrDropdown" class="addr-dropdown"></div>
             </div>
 
@@ -1081,7 +1081,7 @@
         </div>
         <div class="feature-card">
           <h3>Real-Time Storm Coverage</h3>
-          <p>Automated weather monitoring across Canada &amp; the USA helps mobilize local snow crews fast when winter storms hit your neighborhood.</p>
+          <p>Automated weather monitoring across Canada helps mobilize local snow crews fast when winter storms hit your neighborhood.</p>
         </div>
         <div class="feature-card">
           <h3>In-Job Messaging &amp; Dispute Care</h3>
@@ -1180,7 +1180,7 @@
         </div>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">
-        <span class="badge badge-completed">1 Credit = $1.00 USD</span>
+        <span class="badge badge-completed">1 Credit = $1.00 CAD</span>
         <span class="badge badge-open">Credits Never Expire</span>
         <span class="badge" style="background:var(--brand-soft);color:var(--brand-dark);">Powered by RevenueCat</span>
       </div>
@@ -1196,20 +1196,20 @@
       <div class="credit-packs-grid">
         <button type="button" class="credit-pack" data-pack="25" onclick="pickCreditPack(25)">
           <div class="credit-pack-num">25 Credits</div>
-          <div class="credit-pack-price">$25.00 USD &middot; Never expires</div>
+          <div class="credit-pack-price">$25.00 CAD &middot; Never expires</div>
         </button>
         <button type="button" class="credit-pack" data-pack="50" onclick="pickCreditPack(50)">
           <div class="credit-pack-num">50 Credits</div>
-          <div class="credit-pack-price">$50.00 USD &middot; Never expires</div>
+          <div class="credit-pack-price">$50.00 CAD &middot; Never expires</div>
         </button>
         <button type="button" class="credit-pack active" data-pack="100" onclick="pickCreditPack(100)">
           <span class="credit-pack-badge">Popular</span>
           <div class="credit-pack-num">100 Credits</div>
-          <div class="credit-pack-price">$100.00 USD &middot; Never expires</div>
+          <div class="credit-pack-price">$100.00 CAD &middot; Never expires</div>
         </button>
         <button type="button" class="credit-pack" data-pack="250" onclick="pickCreditPack(250)">
           <div class="credit-pack-num">250 Credits</div>
-          <div class="credit-pack-price">$250.00 USD &middot; Never expires</div>
+          <div class="credit-pack-price">$250.00 CAD &middot; Never expires</div>
         </button>
       </div>
 
@@ -1225,7 +1225,7 @@
         </div>
         <div style="display:flex;justify-content:space-between;">
           <span style="color:var(--muted);">Total Due Today</span>
-          <strong id="cmSummaryTotal" style="color:var(--brand);font-size:15px;">$100.00 USD</strong>
+          <strong id="cmSummaryTotal" style="color:var(--brand);font-size:15px;">$100.00 CAD</strong>
         </div>
       </div>
 
@@ -1598,7 +1598,7 @@
 
     function updateCreditsSummary(amt) {
       $("cmSummaryCredits").textContent = `${amt} Credits (Never Expire)`;
-      $("cmSummaryTotal").textContent = `${money(amt)} USD`;
+      $("cmSummaryTotal").textContent = `${money(amt)} CAD`;
       $("cmSubmitBtn").textContent = `Add ${amt} Credits (${money(amt)})`;
     }
 

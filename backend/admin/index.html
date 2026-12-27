@@ -1045,9 +1045,9 @@
             <div id="secKpiSub" class="kpi-sub">Click Run Check to scan</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label">Canada &amp; USA Compliance</div>
+            <div class="kpi-label">Canada Compliance</div>
             <div id="compKpiScore" class="kpi-value">--%</div>
-            <div id="compKpiSub" class="kpi-sub">PIPEDA, Law 25, CCPA, CRA, IRS</div>
+            <div id="compKpiSub" class="kpi-sub">PIPEDA, Law 25, CASL, CRA</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">Action Items / Warnings</div>
@@ -1077,8 +1077,8 @@
         <div class="card">
           <div class="card-header">
             <div>
-              <h2>Canada &amp; USA Operational Compliance Audit (12 Live Checks)</h2>
-              <div class="sub">PIPEDA, Quebec Law 25, CASL, CCPA/CPRA, FTC/Competition Bureau, CRA T4A, IRS 1099-NEC, COI insurance, and safety rules.</div>
+              <h2>Canada Operational Compliance Audit (12 Live Checks)</h2>
+              <div class="sub">PIPEDA, Quebec Law 25, CASL, Competition Bureau Canada, CRA T4A, GST/HST, WCB/WSIB, COI insurance, and safety rules.</div>
             </div>
           </div>
           <div id="compChecksWrap" class="table-wrap"><div class="empty">Loading compliance checks…</div></div>
@@ -1087,8 +1087,8 @@
         <div class="card">
           <div class="card-header">
             <div>
-              <h2>Canada CRA T4A ($500) &amp; USA IRS 1099-NEC ($600) Contractor Tax Watchlist</h2>
-              <div class="sub">Contractors approaching or exceeding annual tax slip reporting thresholds ($400+ completed payouts).</div>
+              <h2>Canada CRA T4A ($500+ CAD) Contractor Tax Watchlist</h2>
+              <div class="sub">Contractors approaching or exceeding the $500 CAD annual CRA T4A reporting threshold ($400+ completed payouts).</div>
             </div>
           </div>
           <div id="taxWatchlistWrap" class="table-wrap"><div class="empty">No contractors near tax reporting thresholds yet.</div></div>
@@ -1398,13 +1398,12 @@
         const wl = res.tax_watchlist || [];
         $("taxWatchlistWrap").innerHTML = wl.length === 0
           ? `<div class="empty">No contractors have reached $400+ in completed payouts yet.</div>`
-          : `<table><thead><tr><th>Contractor</th><th>Completed Jobs</th><th>Total Payouts</th><th>Canada CRA T4A ($500+)</th><th>USA IRS 1099-NEC ($600+)</th></tr></thead><tbody>` +
+          : `<table><thead><tr><th>Contractor</th><th>Completed Jobs</th><th>Total Payouts (CAD)</th><th>Canada CRA T4A ($500+)</th></tr></thead><tbody>` +
             wl.map((r) => `<tr>
               <td class="cell-main">${esc(r.name)}<div class="cell-sub mono">${esc(r.contractor_id)}</div></td>
               <td>${r.jobs}</td>
               <td class="cell-main">${money(r.total_payout)}</td>
               <td>${r.cra_t4a_required ? '<span class="badge badge-yellow">T4A Required</span>' : '<span class="badge badge-gray">Under $500</span>'}</td>
-              <td>${r.irs_1099_required ? '<span class="badge badge-yellow">1099-NEC Required</span>' : '<span class="badge badge-gray">Under $600</span>'}</td>
             </tr>`).join("") + `</tbody></table>`;
 
         if (showToast) toast(`Audit complete — Security ${res.security_score}%, Compliance ${res.compliance_score}%`);

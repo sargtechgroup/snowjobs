@@ -368,6 +368,11 @@ def public_user(u: dict) -> dict:
         "saved_addresses": list(u.get("saved_addresses") or []),
         "is_insured": bool((u.get("vetting") or {}).get("coi_photo")),
         "vetting_rejection_reason": (u.get("vetting") or {}).get("rejection_reason"),
+        "vetting_approval_comment": (u.get("vetting") or {}).get("approval_comment"),
+        "vetting_info_request": (u.get("vetting") or {}).get("info_request"),
+        "vetting_review_checks": (u.get("vetting") or {}).get("review_checks") or {},
+        "vetting_has_id_photo": bool((u.get("vetting") or {}).get("id_photo")),
+        "vetting_has_coi_photo": bool((u.get("vetting") or {}).get("coi_photo")),
         "vetting_phone": (u.get("vetting") or {}).get("phone"),
         "vetting_experience": (u.get("vetting") or {}).get("experience"),
         "equipment": list(u.get("equipment") or []),
@@ -4440,7 +4445,7 @@ async def contractor_apply(
     confirm_privacy_nosub: bool = Form(False),
     insurance_expiry: str = Form("", max_length=40),
     equipment: str = Form("", max_length=500),
-    file: UploadFile = File(...),
+    file: Optional[UploadFile] = File(None),
     coi_file: Optional[UploadFile] = File(None),
     user=Depends(current_user),
 ):
@@ -4449,12 +4454,28 @@ async def contractor_apply(
         raise HTTPException(400, "You have already applied")
     if not (confirm_age_work and confirm_independent and confirm_insurance and confirm_privacy_nosub):
         raise HTTPException(400, "You must accept all contractor legal requirements to apply")
-    path = await store_image(file, f"vetting/{user['id']}", user["id"], {"kind": "id"})
-    coi_path = None
+    prev_vet = dict(user.get("vetting") or {})
+    prev_checks = dict(prev_vet.get("review_checks") or {})
+    id_flagged = bool((prev_checks.get("id_photo") or {}).get("needs_info"))
+    if file and file.filename:
+        path = await store_image(file, f"vetting/{user['id']}", user["id"], {"kind": "id"})
+    elif prev_vet.get("id_photo") and not id_flagged:
+        path = prev_vet["id_photo"]
+    else:
+        raise HTTPException(400, "Please upload a clear photo of your government ID")
+    coi_path = prev_vet.get("coi_photo")
     if coi_file and coi_file.filename:
         coi_path = await store_image(coi_file, f"vetting/{user['id']}/coi", user["id"], {"kind": "coi"})
     equip_list = [e.strip() for e in equipment.split(",") if e.strip() in EQUIPMENT_KEYS]
     accepted_at = now().isoformat()
+    # Clear needs_info flags on resubmission while preserving previous check timestamps & audit log
+    cleaned_checks = {}
+    for k, v in prev_checks.items():
+        if isinstance(v, dict):
+            cleaned_checks[k] = {**v, "needs_info": False}
+    prev_log = list(prev_vet.get("review_log") or [])
+    if user.get("vetting_status") in ("needs_info", "rejected"):
+        prev_log.insert(0, {"item_key": "application", "action": "resubmitted", "at": accepted_at, "by": user.get("name") or user["id"], "role": "Contractor"})
     changes = {
         "vetting_status": "pending",
         "equipment": sorted(set(equip_list)),
@@ -4463,7 +4484,7 @@ async def contractor_apply(
             "experience": experience.strip(),
             "id_photo": path,
             "coi_photo": coi_path,
-            "insurance_expiry": insurance_expiry.strip() or None,
+            "insurance_expiry": insurance_expiry.strip() or prev_vet.get("insurance_expiry") or None,
             "legal_attestations": {
                 "confirm_age_work": True,
                 "confirm_independent": True,
@@ -4473,7 +4494,11 @@ async def contractor_apply(
                 "accepted_at": accepted_at,
                 "ip_address": _client_ip(request),
             },
-            "submitted_at": accepted_at,
+            "submitted_at": prev_vet.get("submitted_at") or accepted_at,
+            "resubmitted_at": accepted_at if prev_vet.get("submitted_at") else None,
+            "review_checks": cleaned_checks,
+            "review_log": prev_log[:100],
+            "info_request": None,
         },
     }
     await db.users.update_one({"user_id": user["id"]}, {"$set": changes})
@@ -4662,29 +4687,43 @@ async def owner_overview(user=Depends(current_user)):
 class DecisionIn(BaseModel):
     approve: bool
     reason: str = Field("", max_length=600)
+    comment: str = Field("", max_length=600)
 
 
 @api.post("/owner/contractors/{user_id}/decision")
 async def vet_contractor(user_id: str, body: DecisionIn, user=Depends(current_user)):
     require_staff_or_owner(user)
     ts = now().isoformat()
+    reviewer = user.get("name") or user.get("email") or user["id"]
+    role_label = "Super Admin" if user.get("is_owner") else "Staff"
     reason = body.reason.strip()
+    comment = body.comment.strip()
     set_fields: dict = {
         "vetting_status": "approved" if body.approve else "rejected",
         "vetting.decided_at": ts,
         "vetting.decided_by": user["id"],
-        "vetting.rejection_reason": None if body.approve else (reason or "Please review and update your application details."),
+        "vetting.decided_by_name": reviewer,
+        "vetting.approval_comment": (comment or reason or None) if body.approve else None,
+        "vetting.rejection_reason": None if body.approve else (reason or comment or "Please review and update your application details."),
+        "vetting.info_request": None,
     }
     upd: dict = {"$set": set_fields}
+    log_entry = {
+        "item_key": "decision",
+        "action": "approved" if body.approve else "rejected",
+        "comment": (comment or reason) if body.approve else set_fields["vetting.rejection_reason"],
+        "at": ts,
+        "by": reviewer,
+        "role": role_label,
+    }
+    upd["$push"] = {"vetting.review_log": log_entry}
     if not body.approve:
-        upd["$push"] = {
-            "vetting.rejection_history": {
-                "reason": set_fields["vetting.rejection_reason"],
-                "at": ts,
-                "by": user.get("name") or user["id"],
-            }
+        upd["$push"]["vetting.rejection_history"] = {
+            "reason": set_fields["vetting.rejection_reason"],
+            "at": ts,
+            "by": reviewer,
         }
-    res = await db.users.update_one({"user_id": user_id, "vetting_status": {"$in": ["pending", "approved", "rejected"]}}, upd)
+    res = await db.users.update_one({"user_id": user_id, "vetting_status": {"$in": ["pending", "needs_info", "approved", "rejected"]}}, upd)
     if not res.matched_count:
         raise HTTPException(404, "Application not found")
     return {"ok": True}
@@ -4704,12 +4743,14 @@ _VETTING_CHECK_RULES = {
 
 class VettingReviewCheckIn(BaseModel):
     item_key: str = Field(..., min_length=2, max_length=40)
-    checked: bool
+    checked: Optional[bool] = None
+    needs_info: Optional[bool] = None
+    comment: Optional[str] = Field(None, max_length=400)
 
 
 @api.patch("/owner/contractors/{user_id}/review-checks")
 async def update_contractor_review_check(user_id: str, body: VettingReviewCheckIn, user=Depends(current_user)):
-    """Toggle a verification checkmark on a contractor's submitted application item with audit timestamp."""
+    """Toggle verification checkmark, flag 'Request Info', or save a per-rule admin comment with audit timestamp."""
     require_staff_or_owner(user)
     if body.item_key not in _VETTING_CHECK_RULES:
         raise HTTPException(400, "Unknown verification checklist item")
@@ -4721,8 +4762,18 @@ async def update_contractor_review_check(user_id: str, body: VettingReviewCheckI
     role_label = "Super Admin" if user.get("is_owner") else "Staff"
     vet = dict(target.get("vetting") or {})
     checks = dict(vet.get("review_checks") or {})
+    prev = dict(checks.get(body.item_key) or {})
+    new_checked = prev.get("checked", False) if body.checked is None else bool(body.checked)
+    new_needs_info = prev.get("needs_info", False) if body.needs_info is None else bool(body.needs_info)
+    if body.checked is True:
+        new_needs_info = False
+    if body.needs_info is True:
+        new_checked = False
+    new_comment = prev.get("comment", "") if body.comment is None else body.comment.strip()
     checks[body.item_key] = {
-        "checked": bool(body.checked),
+        "checked": new_checked,
+        "needs_info": new_needs_info,
+        "comment": new_comment,
         "checked_at": ts,
         "checked_by": reviewer,
         "checked_by_role": role_label,
@@ -4730,7 +4781,9 @@ async def update_contractor_review_check(user_id: str, body: VettingReviewCheckI
     }
     log_entry = {
         "item_key": body.item_key,
-        "checked": bool(body.checked),
+        "checked": new_checked,
+        "needs_info": new_needs_info,
+        "comment": new_comment,
         "at": ts,
         "by": reviewer,
         "role": role_label,
@@ -4741,6 +4794,69 @@ async def update_contractor_review_check(user_id: str, body: VettingReviewCheckI
     vet["review_log"] = vet_log[:100]
     await db.users.update_one({"user_id": user_id}, {"$set": {"vetting": vet, "updated_at": ts}})
     return {"ok": True, "item_key": body.item_key, "check": checks[body.item_key], "review_checks": checks}
+
+
+class VettingRequestInfoIn(BaseModel):
+    items: List[str] = []
+    comment: str = Field("", max_length=600)
+
+
+@api.post("/owner/contractors/{user_id}/request-info")
+async def request_contractor_more_info(user_id: str, body: VettingRequestInfoIn, user=Depends(current_user)):
+    """Send a structured 'More Information Needed' request to a contractor so they can re-upload missing/blurry/wrong items."""
+    require_staff_or_owner(user)
+    target = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "Contractor not found")
+    ts = now().isoformat()
+    reviewer = user.get("name") or user.get("email") or user["id"]
+    role_label = "Super Admin" if user.get("is_owner") else "Staff"
+    vet = dict(target.get("vetting") or {})
+    checks = dict(vet.get("review_checks") or {})
+    flagged = [k for k in body.items if k in _VETTING_CHECK_RULES]
+    if not flagged:
+        flagged = [k for k, v in checks.items() if isinstance(v, dict) and v.get("needs_info")]
+    if not flagged and not body.comment.strip():
+        raise HTTPException(400, "Select at least one rule needing info or enter a comment for the contractor")
+    item_comments = {}
+    for k in flagged:
+        cur = dict(checks.get(k) or {})
+        cur.update({
+            "checked": False,
+            "needs_info": True,
+            "checked_at": ts,
+            "checked_by": reviewer,
+            "checked_by_role": role_label,
+            "rule": _VETTING_CHECK_RULES[k],
+        })
+        checks[k] = cur
+        item_comments[k] = cur.get("comment") or "Please review and re-upload clear, accurate information for this requirement."
+    info_req = {
+        "items": flagged,
+        "item_comments": item_comments,
+        "comment": body.comment.strip(),
+        "requested_at": ts,
+        "requested_by": reviewer,
+        "requested_by_role": role_label,
+    }
+    vet["review_checks"] = checks
+    vet["info_request"] = info_req
+    vet_log = list(vet.get("review_log") or [])
+    vet_log.insert(0, {
+        "item_key": "request_info",
+        "action": "needs_info",
+        "items": flagged,
+        "comment": body.comment.strip(),
+        "at": ts,
+        "by": reviewer,
+        "role": role_label,
+    })
+    vet["review_log"] = vet_log[:100]
+    await db.users.update_one(
+        {"user_id": user_id},
+        {"$set": {"vetting_status": "needs_info", "vetting": vet, "updated_at": ts}},
+    )
+    return {"ok": True, "vetting_status": "needs_info", "info_request": info_req}
 
 
 class ContractorReviewActionIn(BaseModel):
@@ -5256,7 +5372,7 @@ async def owner_dashboard(user=Depends(current_user)):
         "payouts_enabled": bool(u.get("payouts_enabled")),
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "is_demo": bool(u.get("is_demo")),
-    } for u in all_users if u.get("role") == "contractor" or u.get("vetting_status") in ("pending", "approved", "rejected")),
+    } for u in all_users if u.get("role") == "contractor" or u.get("vetting_status") in ("pending", "needs_info", "approved", "rejected")),
         key=lambda p: (order.get(p["vetting_status"], 3), -(p["rating"] or 0)))
 
     active_jobs = [j for j in jobs if j.get("status") != "cancelled"]

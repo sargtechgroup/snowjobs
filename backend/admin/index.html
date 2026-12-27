@@ -1693,7 +1693,7 @@
     }
 
     function renderOverview() {
-      const pending = (state.data.contractors || []).filter((c) => c.vetting_status === "pending");
+      const pending = (state.data.contractors || []).filter((c) => c.vetting_status === "pending" || c.vetting_status === "needs_info");
       $("overviewPendingWrap").innerHTML = pending.length === 0
         ? `<div class="empty">No pending contractor applications.</div>`
         : `<table><thead><tr><th>Contractor</th><th>Phone / Experience</th><th>Submitted Docs &amp; Checks</th><th>Actions</th></tr></thead><tbody>` +
@@ -1701,9 +1701,10 @@
             const v = c.vetting || {};
             const leg = v.legal_attestations || {};
             const equip = Array.isArray(c.equipment) ? c.equipment : [];
+            const isNeedsInfo = c.vetting_status === "needs_info";
             return `<tr>
             <td>
-              <div class="cell-main">${esc(c.name || "Unnamed")}</div>
+              <div class="cell-main">${esc(c.name || "Unnamed")} ${isNeedsInfo ? '<span class="badge badge-yellow">Info Requested</span>' : ""}</div>
               <div class="cell-sub">${esc(c.email)}</div>
               ${v.submitted_at ? `<div class="cell-sub">Applied ${fmtDate(v.submitted_at)}</div>` : ""}
             </td>
@@ -2032,20 +2033,40 @@
     }
 
     // Mutations
-    window.decideContractor = async (userId, approve) => {
+    window.decideContractor = async (userId, approve, modalComment = null) => {
       let reason = "";
+      let comment = typeof modalComment === "string" ? modalComment.trim() : "";
       if (!approve) {
-        const input = window.prompt("Rejection comment (shown to contractor so they can fix & resubmit):", "Please upload a clearer photo ID or update your application details.");
-        if (input === null) return;
-        reason = input.trim();
+        if (comment) {
+          reason = comment;
+        } else {
+          const input = window.prompt("Rejection comment (shown to contractor so they can fix & resubmit):", "Please upload a clearer photo ID or update your application details.");
+          if (input === null) return;
+          reason = input.trim();
+        }
       }
       try {
         await apiFetch(`/api/owner/contractors/${encodeURIComponent(userId)}/decision`, {
-          method: "POST", body: JSON.stringify({ approve, reason }),
+          method: "POST", body: JSON.stringify({ approve, reason, comment }),
         });
         toast(approve ? "Contractor approved" : "Contractor rejected with feedback");
         await loadDashboard();
       } catch (err) { toast(err.message, true); }
+    };
+
+    window.sendContractorInfoRequest = async (userId) => {
+      const comment = ($("vetAdminComment")?.value || "").trim();
+      try {
+        await apiFetch(`/api/owner/contractors/${encodeURIComponent(userId)}/request-info`, {
+          method: "POST",
+          body: JSON.stringify({ comment }),
+        });
+        toast("More information requested from contractor");
+        $("profileModal").classList.remove("open");
+        await loadDashboard();
+      } catch (err) {
+        toast(err.message || "Could not send info request", true);
+      }
     };
 
     // Full Job Profile Inspector
@@ -2720,17 +2741,28 @@
         $("pmTitle").textContent = u.name || "Unnamed User";
         $("pmSub").textContent = `${u.email || "—"} · Role: ${u.role || "unset"} · Joined ${fmtDate(u.created_at)}`;
         $("pmBody").innerHTML = `
-          ${u.vetting_status === "pending" ? `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:#FFF8EB;border:1px solid #F3D19E;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
-              <div>
-                <strong style="color:#8A5300;">Pending Contractor Application</strong>
-                <div class="cell-sub">Submitted ${fmtDate(v.submitted_at)} · Review ID photo, equipment, COI, and legal confirmations below before approving.</div>
+          ${(u.vetting_status === "pending" || u.vetting_status === "needs_info") ? `
+            <div style="background:${u.vetting_status === "needs_info" ? "#FFF4E5" : "#F4F9F5"};border:1px solid ${u.vetting_status === "needs_info" ? "#F3C677" : "#CFE3D5"};border-radius:12px;padding:14px;margin-bottom:14px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+                <div>
+                  <strong style="color:${u.vetting_status === "needs_info" ? "#8A5300" : "#1F6E43"};">
+                    ${u.vetting_status === "needs_info" ? "More Information Requested — Waiting on Contractor Re-Upload" : "Pending Contractor Application Review"}
+                  </strong>
+                  <div class="cell-sub">Submitted ${fmtDate(v.submitted_at)}${v.resubmitted_at ? ` · Resubmitted ${fmtDate(v.resubmitted_at)}` : ""}</div>
+                </div>
+                <div class="actions-row">
+                  <button class="btn btn-success btn-sm" onclick="decideContractor('${esc(u.user_id)}', true, $('vetAdminComment')?.value || '').then(() => $('profileModal').classList.remove('open'))">Approve Application</button>
+                  <button class="btn btn-outline btn-sm" style="border-color:#D97706;color:#9A5300;" onclick="sendContractorInfoRequest('${esc(u.user_id)}')">Request More Info</button>
+                  <button class="btn btn-danger btn-sm" onclick="decideContractor('${esc(u.user_id)}', false, $('vetAdminComment')?.value || '').then(() => $('profileModal').classList.remove('open'))">Reject Application</button>
+                </div>
               </div>
-              <div class="actions-row">
-                <button class="btn btn-success btn-sm" onclick="decideContractor('${esc(u.user_id)}', true).then(() => $('profileModal').classList.remove('open'))">Approve Application</button>
-                <button class="btn btn-danger btn-sm" onclick="decideContractor('${esc(u.user_id)}', false).then(() => $('profileModal').classList.remove('open'))">Reject Application</button>
-              </div>
-            </div>` : ""}
+              <input id="vetAdminComment" type="text" value="${esc(v.info_request?.comment || v.approval_comment || "")}" placeholder="Optional approval comment, info-request instructions, or rejection note (saved with timestamp)…" style="width:100%;box-sizing:border-box;" />
+            </div>` : (v.approval_comment ? `
+            <div style="background:#E6F4EA;border:1px solid #B7DEC2;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+              <strong style="color:#1F6E43;">Approval Comment</strong>
+              <div style="font-size:13px;margin-top:4px;">${esc(v.approval_comment)}</div>
+              <div class="cell-sub" style="margin-top:4px;">Approved ${fmtDate(v.decided_at)}${v.decided_by_name ? ` by ${esc(v.decided_by_name)}` : ""}</div>
+            </div>` : "")}
           <div class="profile-grid">
             <div class="profile-box">
               <h4>Identity &amp; UUIDs</h4>
@@ -2781,23 +2813,35 @@
                 <span id="vetCheckProgress" class="badge ${doneCount === items.length ? "badge-green" : "badge-blue"}">${doneCount} / ${items.length} Checked</span>
               </div>
               <table>
-                <thead><tr><th style="width:44px;">Check</th><th>Submitted Data &amp; Rule</th><th style="width:220px;">Audit Timestamps</th></tr></thead>
+                <thead><tr><th style="width:92px;">Status</th><th>Submitted Data, Rule &amp; Admin Comment</th><th style="width:210px;">Audit Timestamps</th></tr></thead>
                 <tbody>
                   ${items.map((it) => {
                     const st = rc[it.key] || {};
                     const isChecked = Boolean(st.checked);
+                    const isNeeds = Boolean(st.needs_info);
+                    const cmt = st.comment || "";
                     return `<tr>
-                      <td style="text-align:center;">
-                        <input type="checkbox" ${isChecked ? "checked" : ""} style="width:18px;height:18px;cursor:pointer;accent-color:#1F6E43;" onchange="toggleVettingCheck('${esc(u.user_id)}', '${esc(it.key)}', this.checked, this)" />
+                      <td style="text-align:center;vertical-align:top;">
+                        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;cursor:pointer;color:#1F6E43;">
+                          <input id="vchk_box_${esc(it.key)}" type="checkbox" ${isChecked ? "checked" : ""} style="width:17px;height:17px;cursor:pointer;accent-color:#1F6E43;" onchange="toggleVettingCheck('${esc(u.user_id)}', '${esc(it.key)}', this.checked, this)" />
+                          OK
+                        </label>
+                        <div style="margin-top:6px;">
+                          <button id="vchk_req_${esc(it.key)}" type="button" class="btn btn-sm" style="padding:3px 7px;font-size:10.5px;border:1px solid ${isNeeds ? "#D97706" : "var(--border)"};background:${isNeeds ? "#FEF3C7" : "#fff"};color:${isNeeds ? "#9A5300" : "var(--muted)"};" onclick="toggleRuleNeedsInfo('${esc(u.user_id)}', '${esc(it.key)}', ${!isNeeds})">${isNeeds ? "Flagged ⚠" : "Need Info"}</button>
+                        </div>
                       </td>
                       <td>
                         <div class="cell-main">${esc(it.title)} — <span style="font-weight:500;color:#2F5233;">${esc(it.submitted)}</span></div>
                         <div class="cell-sub" style="margin-top:2px;"><strong>Rule:</strong> ${esc(it.rule)}</div>
+                        <div id="vchk_cmt_wrap_${esc(it.key)}" style="display:${(isNeeds || cmt) ? "flex" : "none"};gap:6px;margin-top:6px;align-items:center;">
+                          <input id="vchk_cmt_${esc(it.key)}" type="text" value="${esc(cmt)}" placeholder="Explain what is missing, blurry, or needs fixing…" style="flex:1;padding:6px 9px;font-size:12px;" />
+                          <button type="button" class="btn btn-outline btn-sm" onclick="saveRuleComment('${esc(u.user_id)}', '${esc(it.key)}')">Save</button>
+                        </div>
                       </td>
-                      <td id="vchk_ts_${esc(it.key)}">
+                      <td id="vchk_ts_${esc(it.key)}" style="vertical-align:top;">
                         <div class="cell-sub">Submitted: ${it.submittedAt ? fmtDate(it.submittedAt) : "—"}</div>
-                        <div class="cell-sub" style="margin-top:2px;color:${isChecked ? "#1F6E43" : "var(--muted)"};font-weight:${isChecked ? "700" : "400"};">
-                          ${isChecked ? `✓ Verified ${fmtDate(st.checked_at)} (${esc(st.checked_by || "Admin")})` : (st.checked_at ? `Unchecked ${fmtDate(st.checked_at)}` : "Not checked yet")}
+                        <div class="cell-sub" style="margin-top:2px;color:${isNeeds ? "#B45309" : isChecked ? "#1F6E43" : "var(--muted)"};font-weight:${(isNeeds || isChecked) ? "700" : "400"};">
+                          ${isNeeds ? `⚠ More Info Requested ${fmtDate(st.checked_at)} (${esc(st.checked_by || "Admin")})` : isChecked ? `✓ Verified ${fmtDate(st.checked_at)} (${esc(st.checked_by || "Admin")})` : (st.checked_at ? `Updated ${fmtDate(st.checked_at)}` : "Not checked yet")}
                         </div>
                       </td>
                     </tr>`;
@@ -2823,34 +2867,97 @@
       }
     };
 
+    function _renderRuleCheckRowState(itemKey, res) {
+      const st = res?.check || {};
+      const cell = $(`vchk_ts_${itemKey}`);
+      if (cell) {
+        const submittedLine = cell.firstElementChild ? cell.firstElementChild.outerHTML : "";
+        const tsText = st.needs_info
+          ? `⚠ More Info Requested ${fmtDate(st.checked_at)} (${esc(st.checked_by || "Admin")})`
+          : st.checked
+            ? `✓ Verified ${fmtDate(st.checked_at)} (${esc(st.checked_by || "Admin")})`
+            : `Updated ${fmtDate(st.checked_at)}`;
+        const col = st.needs_info ? "#B45309" : st.checked ? "#1F6E43" : "var(--muted)";
+        cell.innerHTML = `${submittedLine}<div class="cell-sub" style="margin-top:2px;color:${col};font-weight:${(st.needs_info || st.checked) ? "700" : "400"};">${tsText}</div>`;
+      }
+      const box = $(`vchk_box_${itemKey}`);
+      if (box) box.checked = Boolean(st.checked);
+      const reqBtn = $(`vchk_req_${itemKey}`);
+      if (reqBtn) {
+        reqBtn.textContent = st.needs_info ? "Flagged ⚠" : "Need Info";
+        reqBtn.style.borderColor = st.needs_info ? "#D97706" : "var(--border)";
+        reqBtn.style.background = st.needs_info ? "#FEF3C7" : "#fff";
+        reqBtn.style.color = st.needs_info ? "#9A5300" : "var(--muted)";
+        reqBtn.setAttribute("onclick", `toggleRuleNeedsInfo('${esc(reqBtn.dataset.uid || "")}', '${esc(itemKey)}', ${!st.needs_info})`);
+      }
+      const cmtWrap = $(`vchk_cmt_wrap_${itemKey}`);
+      if (cmtWrap && (st.needs_info || st.comment)) cmtWrap.style.display = "flex";
+      const prog = $("vetCheckProgress");
+      if (prog && res.review_checks) {
+        const total = 8;
+        const done = Object.values(res.review_checks).filter((x) => x && x.checked).length;
+        prog.textContent = `${done} / ${total} Checked`;
+        prog.className = `badge ${done === total ? "badge-green" : "badge-blue"}`;
+      }
+    }
+
     window.toggleVettingCheck = async (userId, itemKey, checked, checkboxEl) => {
       if (checkboxEl) checkboxEl.disabled = true;
       try {
+        const reqBtn = $(`vchk_req_${itemKey}`);
+        if (reqBtn) reqBtn.dataset.uid = userId;
         const res = await apiFetch(`/api/owner/contractors/${encodeURIComponent(userId)}/review-checks`, {
           method: "PATCH",
           body: JSON.stringify({ item_key: itemKey, checked: Boolean(checked) }),
         });
-        const cell = $(`vchk_ts_${itemKey}`);
-        if (cell && res.check) {
-          const submittedLine = cell.firstElementChild ? cell.firstElementChild.outerHTML : "";
-          const tsText = res.check.checked
-            ? `✓ Verified ${fmtDate(res.check.checked_at)} (${esc(res.check.checked_by || "Admin")})`
-            : `Unchecked ${fmtDate(res.check.checked_at)}`;
-          cell.innerHTML = `${submittedLine}<div class="cell-sub" style="margin-top:2px;color:${res.check.checked ? "#1F6E43" : "var(--muted)"};font-weight:${res.check.checked ? "700" : "400"};">${tsText}</div>`;
-        }
-        const prog = $("vetCheckProgress");
-        if (prog && res.review_checks) {
-          const total = 8;
-          const done = Object.values(res.review_checks).filter((x) => x && x.checked).length;
-          prog.textContent = `${done} / ${total} Checked`;
-          prog.className = `badge ${done === total ? "badge-green" : "badge-blue"}`;
-        }
+        _renderRuleCheckRowState(itemKey, res);
         toast(checked ? "Item verified & timestamp recorded" : "Verification unchecked");
       } catch (err) {
         if (checkboxEl) checkboxEl.checked = !checked;
         toast(err.message || "Could not save check", true);
       } finally {
         if (checkboxEl) checkboxEl.disabled = false;
+      }
+    };
+
+    window.toggleRuleNeedsInfo = async (userId, itemKey, needsInfo) => {
+      const reqBtn = $(`vchk_req_${itemKey}`);
+      if (reqBtn) { reqBtn.dataset.uid = userId; reqBtn.disabled = true; }
+      const cmtWrap = $(`vchk_cmt_wrap_${itemKey}`);
+      if (cmtWrap && needsInfo) cmtWrap.style.display = "flex";
+      try {
+        const comment = ($(`vchk_cmt_${itemKey}`)?.value || "").trim();
+        const res = await apiFetch(`/api/owner/contractors/${encodeURIComponent(userId)}/review-checks`, {
+          method: "PATCH",
+          body: JSON.stringify({ item_key: itemKey, needs_info: Boolean(needsInfo), comment }),
+        });
+        _renderRuleCheckRowState(itemKey, res);
+        if (needsInfo) {
+          $(`vchk_cmt_${itemKey}`)?.focus();
+          toast("Flagged for more info — add a comment and click 'Request More Info' above when ready");
+        } else {
+          toast("Info flag cleared");
+        }
+      } catch (err) {
+        toast(err.message || "Could not flag item", true);
+      } finally {
+        if (reqBtn) reqBtn.disabled = false;
+      }
+    };
+
+    window.saveRuleComment = async (userId, itemKey) => {
+      const comment = ($(`vchk_cmt_${itemKey}`)?.value || "").trim();
+      const reqBtn = $(`vchk_req_${itemKey}`);
+      if (reqBtn) reqBtn.dataset.uid = userId;
+      try {
+        const res = await apiFetch(`/api/owner/contractors/${encodeURIComponent(userId)}/review-checks`, {
+          method: "PATCH",
+          body: JSON.stringify({ item_key: itemKey, needs_info: true, comment }),
+        });
+        _renderRuleCheckRowState(itemKey, res);
+        toast("Rule comment saved");
+      } catch (err) {
+        toast(err.message || "Could not save comment", true);
       }
     };
 

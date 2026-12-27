@@ -4381,6 +4381,8 @@ async def owner_dashboard(user=Depends(current_user)):
         "payouts_enabled": bool(u.get("payouts_enabled")),
         "payout_account_connected": bool(u.get("stripe_account_id")),
         "has_card": bool(u.get("payment_method_id")),
+        "credits": round2(int(u.get("rc_wallet_cents") or 0) / 100),
+        "held_credits": round2(int(u.get("rc_held_cents") or 0) / 100),
         "is_demo": bool(u.get("is_demo")),
         "created_at": u.get("created_at"),
     } for u in all_users]
@@ -4468,6 +4470,53 @@ async def owner_update_user(user_id: str, body: OwnerUserUpdateIn, user=Depends(
     if not res.matched_count:
         raise HTTPException(404, "User not found")
     return {"ok": True}
+
+
+class AdminCreditsIn(BaseModel):
+    amount: float = Field(..., ge=-10000.0, le=10000.0)
+    note: str = Field("", max_length=240)
+
+
+@api.post("/owner/users/{user_id}/credits")
+async def owner_adjust_user_credits(user_id: str, body: AdminCreditsIn, user=Depends(current_user)):
+    """Super Admin Vault: grant or deduct GroundWorkr Credits ($1 CAD/credit, never expire) with full audit trail."""
+    require_owner(user)
+    if abs(body.amount) < 0.01:
+        raise HTTPException(400, "Enter a non-zero credit amount")
+    target = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "User not found")
+    delta_cents = int(round(body.amount * 100))
+    cur_cents = int(target.get("rc_wallet_cents") or 0)
+    new_cents = max(0, cur_cents + delta_cents)
+    actual_delta = new_cents - cur_cents
+    await db.users.update_one(
+        {"user_id": user_id},
+        {"$set": {"rc_wallet_cents": new_cents, "updated_at": now().isoformat()}},
+    )
+    tx_id = f"admin_cred_{uuid.uuid4().hex[:14]}"
+    kind_label = "admin_credit_grant" if actual_delta >= 0 else "admin_credit_deduct"
+    note_txt = body.note.strip()
+    await db.payment_transactions.insert_one({
+        "session_id": tx_id,
+        "stripe_payment_intent_id": tx_id,
+        "user_id": user_id,
+        "job_id": None,
+        "amount_cents": actual_delta,
+        "currency": _DEFAULT_CURRENCY,
+        "kind": f"{kind_label}{f': {note_txt}' if note_txt else ''}",
+        "status": "completed",
+        "payment_status": "paid",
+        "granted_by": user["id"],
+        "created_at": now(),
+        "updated_at": now(),
+    })
+    return {
+        "ok": True,
+        "user_id": user_id,
+        "delta_credits": round2(actual_delta / 100),
+        "credits": round2(new_cents / 100),
+    }
 
 
 class PayoutStatusIn(BaseModel):

@@ -1107,6 +1107,40 @@
     </main>
   </div>
 
+  <!-- Admin Grant/Adjust User Credits Modal -->
+  <div id="adminCreditsModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:440px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:12px;">
+        <div>
+          <h2 id="acmTitle" style="margin:0;font-size:19px;">Adjust User Credits</h2>
+          <div id="acmSub" class="cell-sub">1 Credit = $1.00 CAD · Credits never expire</div>
+        </div>
+        <button id="acmCloseBtn" class="btn btn-outline btn-sm" type="button" onclick="closeAdminCreditsModal()">Close</button>
+      </div>
+      <div style="margin-top:14px;">
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px;">
+          Current balance: <strong id="acmCurBal" style="color:var(--brand);">0.00 Credits</strong>
+        </div>
+        <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-outline btn-sm" onclick="$('acmAmount').value='25'">+25</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="$('acmAmount').value='50'">+50</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="$('acmAmount').value='100'">+100</button>
+          <button type="button" class="btn btn-outline btn-sm" onclick="$('acmAmount').value='250'">+250</button>
+          <button type="button" class="btn btn-danger btn-sm" onclick="$('acmAmount').value='-25'">-25</button>
+        </div>
+        <div style="margin-bottom:10px;">
+          <label class="field-label" for="acmAmount">Credits to Add (or negative to deduct)</label>
+          <input id="acmAmount" type="number" step="0.5" min="-10000" max="10000" value="50" />
+        </div>
+        <div style="margin-bottom:14px;">
+          <label class="field-label" for="acmNote">Reason / Note (logged in ledger)</label>
+          <input id="acmNote" type="text" placeholder="e.g. Promo credit, Goodwill credit, Refund adjustment" />
+        </div>
+        <button id="acmSubmitBtn" class="btn btn-primary btn-block" type="button" onclick="submitAdminCredits()">Apply Credits</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Full Profile Inspector Modal -->
   <div id="profileModal" class="modal-backdrop">
     <div class="modal-card">
@@ -1650,6 +1684,7 @@
                 ${u.is_owner ? '<span class="badge badge-brand">Super Admin</span>' : ""}
                 ${u.is_staff ? '<span class="badge badge-blue">Staff</span>' : ""}
                 ${u.posting_paused ? '<span class="badge badge-red">Paused</span>' : '<span class="badge badge-green">Active</span>'}
+                <span class="badge badge-green">${Number(u.credits || 0).toFixed(2)} Credits</span>
                 ${u.has_card ? '<span class="badge badge-blue">Card Saved</span>' : ""}
                 ${u.payouts_enabled ? '<span class="badge badge-green">Bank Ready</span>' : ""}
               </div>
@@ -1661,6 +1696,7 @@
             <td>
               <div class="actions-row">
                 <button class="btn btn-primary btn-sm" onclick="viewProfile('${esc(u.user_id)}')">View Profile</button>
+                <button class="btn btn-success btn-sm" onclick="openAdminCreditsModal('${esc(u.user_id)}', '${esc(u.name || u.email || u.user_id)}', ${Number(u.credits || 0)})">+ Credits</button>
                 <button class="btn ${u.posting_paused ? "btn-success" : "btn-danger"} btn-sm" onclick="pauseUser('${esc(u.user_id)}', ${!u.posting_paused})">
                   ${u.posting_paused ? "Unpause" : "Pause"}
                 </button>
@@ -2117,6 +2153,39 @@
         toast(paused ? "User posting paused" : "User posting resumed");
         await loadDashboard();
       } catch (err) { toast(err.message, true); }
+    };
+
+    let _acmUserId = "";
+    window.openAdminCreditsModal = (userId, label, currentCredits) => {
+      _acmUserId = userId;
+      $("acmTitle").textContent = `Credits · ${label}`;
+      $("acmCurBal").textContent = `${Number(currentCredits || 0).toFixed(2)} Credits ($${Number(currentCredits || 0).toFixed(2)} CAD)`;
+      $("acmAmount").value = "50";
+      $("acmNote").value = "";
+      $("adminCreditsModal").classList.add("open");
+    };
+    window.closeAdminCreditsModal = () => {
+      $("adminCreditsModal").classList.remove("open");
+    };
+    window.submitAdminCredits = async () => {
+      if (!_acmUserId) return;
+      const amount = parseFloat($("acmAmount").value);
+      const note = $("acmNote").value.trim();
+      if (!amount || Number.isNaN(amount)) return toast("Enter a valid non-zero credit amount", true);
+      $("acmSubmitBtn").disabled = true;
+      try {
+        const res = await apiFetch(`/api/owner/users/${_acmUserId}/credits`, {
+          method: "POST",
+          body: JSON.stringify({ amount, note }),
+        });
+        toast(`Updated balance to ${Number(res.credits).toFixed(2)} Credits`);
+        closeAdminCreditsModal();
+        await loadDashboard();
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        $("acmSubmitBtn").disabled = false;
+      }
     };
 
     window.updateUser = async (userId, patch) => {

@@ -183,9 +183,16 @@ export default function PostScreen() {
             {SERVICES.map((s) => {
               const sel = s.key === service;
               return (
-                <Pressable key={s.key} testID={`service-option-${s.key}`} onPress={() => setService(s.key)} style={[styles.service, sel && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]}>
-                  <Ionicons name={s.icon as any} size={26} color={sel ? colors.onBrandPrimary : colors.brandPrimary} />
-                  <Text style={[styles.serviceText, { color: sel ? colors.onBrandPrimary : colors.onSurface }]}>{s.label}</Text>
+                <Pressable
+                  key={s.key}
+                  testID={`service-option-${s.key}`}
+                  onPress={() => setService(s.key)}
+                  style={[styles.service, sel && { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary }]}
+                >
+                  <Ionicons name={s.icon as any} size={18} color={sel ? colors.onBrandPrimary : colors.brandPrimary} />
+                  <Text numberOfLines={1} style={[styles.serviceText, { color: sel ? colors.onBrandPrimary : colors.onSurface }]}>
+                    {s.label}
+                  </Text>
                 </Pressable>
               );
             })}
@@ -364,9 +371,9 @@ const useStyles = makeStyles((c) => ({
   root: { flex: 1, backgroundColor: c.surface },
   section: { gap: space.sm },
   label: { fontFamily: font.bold, fontSize: 14, color: c.onSurface },
-  serviceRow: { flexDirection: "row", gap: space.sm },
-  service: { flex: 1, height: 88, borderRadius: radius.lg, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceSecondary, alignItems: "center", justifyContent: "center", gap: 6 },
-  serviceText: { fontFamily: font.bold, fontSize: 14 },
+  serviceRow: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  service: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, height: 44, paddingHorizontal: 14, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.surfaceSecondary },
+  serviceText: { fontFamily: font.bold, fontSize: 13.5 },
   inputRow: { flexDirection: "row", alignItems: "center", gap: space.sm, backgroundColor: c.surfaceSecondary, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, paddingHorizontal: space.lg, height: 56 },
   input: { flex: 1, fontFamily: font.bold, fontSize: 20, color: c.onSurface, height: "100%" },
   unit: { fontFamily: font.medium, color: c.muted },

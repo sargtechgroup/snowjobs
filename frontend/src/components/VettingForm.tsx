@@ -5,7 +5,7 @@ import React, { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 
-import { authHeaders, BACKEND, EQUIPMENT_OPTIONS, handle, User } from "@/src/api";
+import { api, authHeaders, BACKEND, EQUIPMENT_OPTIONS, handle, User } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { PhotoSheet } from "@/src/components/PhotoSheet";
 import { Button, EmptyState, useToast } from "@/src/components/ui";
@@ -32,6 +32,26 @@ export function VettingForm() {
   const [confirmInsurance, setConfirmInsurance] = useState(false);
   const [confirmPrivacyNosub, setConfirmPrivacyNosub] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+
+  const checkStatus = async () => {
+    setChecking(true);
+    try {
+      const latest = await api<User>("/auth/me");
+      setUser(latest);
+      if (latest.vetting_status === "approved") {
+        toast("You're approved! Loading open gigs…", "success");
+      } else if (latest.vetting_status === "rejected") {
+        toast("Application needs updates — please check the reason.", "error");
+      } else {
+        toast("Still under review — we'll unlock gigs as soon as an admin approves you.", "info");
+      }
+    } catch (e: any) {
+      toast(e?.message || "Could not check status. Please try again.", "error");
+    } finally {
+      setChecking(false);
+    }
+  };
 
   if (user?.vetting_status === "pending") {
     return (
@@ -40,7 +60,7 @@ export function VettingForm() {
         icon="shield-checkmark-outline"
         title="Application under review"
         body="We check every contractor before they can take jobs. You'll see open gigs here as soon as you're approved."
-        action={<Button testID="vetting-refresh-button" title="Check status" variant="ghost" onPress={refresh} />}
+        action={<Button testID="vetting-refresh-button" title={checking ? "Checking…" : "Check status"} variant="ghost" loading={checking} onPress={checkStatus} />}
       />
     );
   }

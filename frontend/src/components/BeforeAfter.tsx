@@ -7,11 +7,15 @@ import { fileUrl, Job } from "@/src/api";
 import { font, radius, space } from "@/src/fonts";
 import { makeStyles, useTheme } from "@/src/theme";
 
-export function BeforeAfter({ job }: { job: Job }) {
+type PhotoRef = { path: string; at?: string } | null | undefined;
+
+export function BeforeAfter({ job, before, after }: { job?: Job; before?: PhotoRef; after?: PhotoRef }) {
   const styles = useStyles();
   const { colors } = useTheme();
-  const [side, setSide] = useState<"before" | "after">(job.after_photo ? "after" : "before");
-  const photo = side === "before" ? job.before_photo : job.after_photo;
+  const beforePhoto = before !== undefined ? before : job?.before_photo ?? null;
+  const afterPhoto = after !== undefined ? after : job?.after_photo ?? null;
+  const [side, setSide] = useState<"before" | "after">(afterPhoto ? "after" : "before");
+  const photo = side === "before" ? beforePhoto : afterPhoto;
   return (
     <View style={styles.wrap} testID="before-after-viewer">
       <View style={styles.frame}>

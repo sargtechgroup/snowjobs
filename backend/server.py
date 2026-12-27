@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import hmac
 import json
 import hashlib
@@ -3721,15 +3722,17 @@ async def store_image(file: UploadFile, folder: str, owner_id: str, extra: dict)
     ext = file.filename.rsplit(".", 1)[-1].lower() if "." in (file.filename or "") else "jpg"
     ext = ext if ext in MIME else "jpg"
     ctype = file.content_type if (file.content_type or "").startswith("image/") else MIME[ext]
+    storage_path = f"{APP_NAME}/{folder}/{uuid.uuid4()}.{ext}"
     try:
-        result = await run_in_threadpool(put_object, f"{APP_NAME}/{folder}/{uuid.uuid4()}.{ext}", data, ctype)
-    except requests.HTTPError as e:
-        code = e.response.status_code if e.response is not None else 500
-        raise HTTPException(503 if code >= 500 else 400, "Photo storage is unavailable right now")
-    await db.files.insert_one({"id": str(uuid.uuid4()), "owner_id": owner_id, "storage_path": result["path"],
-                               "content_type": ctype, "size": result.get("size"), "is_deleted": False,
-                               "created_at": now().isoformat(), **extra})
-    return result["path"]
+        result = await run_in_threadpool(put_object, storage_path, data, ctype)
+        storage_path = result.get("path") or storage_path
+    except Exception as e:
+        logger.warning("Local/object photo write failed (falling back to DB storage): %s", e)
+    b64 = base64.b64encode(data).decode("ascii")
+    await db.files.insert_one({"id": str(uuid.uuid4()), "owner_id": owner_id, "storage_path": storage_path,
+                               "content_type": ctype, "size": len(data), "data_b64": b64,
+                               "is_deleted": False, "created_at": now().isoformat(), **extra})
+    return storage_path
 
 
 @api.post("/jobs/{job_id}/photo")
@@ -3753,12 +3756,19 @@ async def download(path: str, request: Request, authorization: str = Header(None
         raise HTTPException(404, "File not found")
     if rec.get("job_id"):
         job = await get_job(rec["job_id"])
-        ok = user["id"] in (job["customer_id"], job.get("contractor_id")) or bool(user.get("is_owner"))
-    else:  # contractor ID photo: the contractor and the owner only
-        ok = user["id"] == rec["owner_id"] or bool(user.get("is_owner"))
+        ok = user["id"] in (job["customer_id"], job.get("contractor_id")) or bool(user.get("is_owner") or user.get("is_staff"))
+    else:  # contractor ID / COI photo: contractor, staff, and owner
+        ok = user["id"] == rec["owner_id"] or bool(user.get("is_owner") or user.get("is_staff"))
     if not ok:
         raise HTTPException(404, "File not found")
-    data, ctype = await run_in_threadpool(get_object, path)
+    if rec.get("data_b64"):
+        data = base64.b64decode(rec["data_b64"])
+        ctype = rec.get("content_type") or "image/jpeg"
+    else:
+        try:
+            data, ctype = await run_in_threadpool(get_object, path)
+        except FileNotFoundError:
+            raise HTTPException(404, "Photo file is no longer on disk; please ask contractor to re-upload")
     return Response(content=data, media_type=rec.get("content_type", ctype),
                     headers={"Cache-Control": "private, max-age=86400"})
 

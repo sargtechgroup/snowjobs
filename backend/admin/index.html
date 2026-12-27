@@ -2970,7 +2970,8 @@
         const d = await apiFetch("/api/owner/surge-forecast");
         if (!fMap) {
           fMap = L.map("forecastMap").setView([45.5, -82.0], 5);
-          L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", { subdomains: "abcd", maxZoom: 19, attribution: "&copy; OpenStreetMap &copy; CARTO" }).addTo(fMap);
+          const cartoUrl = "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png" + (d.carto_api_key ? `?key=${encodeURIComponent(d.carto_api_key)}` : "");
+          L.tileLayer(cartoUrl, { subdomains: "abcd", maxZoom: 19, attribution: "&copy; OpenStreetMap &copy; CARTO" }).addTo(fMap);
           fLayer = L.layerGroup().addTo(fMap);
           fMap.on("click", (e) => {
             $("szLat").value = e.latlng.lat.toFixed(5);

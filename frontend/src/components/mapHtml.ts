@@ -2,8 +2,11 @@ export type Pin = { id: string; lat: number; lng: number; label: string };
 export type SurgeZone = { id: string; name: string; lat: number; lng: number; radius_km: number; multiplier: number; reason?: string };
 export type WorkRadius = { lat: number; lng: number; radiusKm: number };
 
-// Leaflet + OpenStreetMap page shown inside a WebView (phone) or iframe (web). No API key needed.
-export const mapHtml = (pins: Pin[], zones: SurgeZone[] = [], workRadius: WorkRadius | null = null) => `<!DOCTYPE html><html><head>
+// Leaflet + CARTO Voyager basemap shown inside a WebView (phone) or iframe (web).
+export const mapHtml = (pins: Pin[], zones: SurgeZone[] = [], workRadius: WorkRadius | null = null, cartoKey = "") => {
+  const key = (cartoKey || process.env.EXPO_PUBLIC_CARTO_API_KEY || "").trim();
+  const tileUrl = `https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png${key ? `?key=${encodeURIComponent(key)}` : ""}`;
+  return `<!DOCTYPE html><html><head>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <style>html,body,#m{height:100%;margin:0}.surge-lbl{background:rgba(217,72,15,0.92);color:#fff;border:none;border-radius:99px;padding:3px 8px;font-weight:700;font-size:11px;box-shadow:0 2px 6px rgba(0,0,0,0.25)}.rad-lbl{background:rgba(47,82,51,0.92);color:#fff;border:none;border-radius:99px;padding:3px 9px;font-weight:700;font-size:11px;box-shadow:0 2px 6px rgba(0,0,0,0.22)}</style></head><body><div id="m"></div>
@@ -12,7 +15,7 @@ var pins=${JSON.stringify(pins).replace(/</g, "\\u003c")};
 var zones=${JSON.stringify(zones).replace(/</g, "\\u003c")};
 var workRadius=${JSON.stringify(workRadius).replace(/</g, "\\u003c")};
 var map=L.map('m');
-L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:19,attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(map);
+L.tileLayer(${JSON.stringify(tileUrl)},{subdomains:'abcd',maxZoom:19,attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(map);
 var b=[];
 var radLayer=null;
 if(workRadius && workRadius.lat != null && workRadius.lng != null){
@@ -58,3 +61,4 @@ if(radLayer){
   map.setView([43.65,-79.38],10);
 }
 </script></body></html>`;
+};

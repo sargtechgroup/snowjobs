@@ -5952,6 +5952,16 @@ class SurgeZoneIn(BaseModel):
     reason: str = Field(default="High demand / storm surge", max_length=120)
 
 
+def _carto_api_key() -> str:
+    return (os.environ.get("CARTO_API_KEY") or "").strip()
+
+
+@api.get("/map-config")
+async def public_map_config():
+    """Returns client-side CARTO basemap key for contractor & web maps."""
+    return {"carto_api_key": _carto_api_key()}
+
+
 @api.get("/surge-zones")
 async def list_surge_zones():
     """Active geographic surge circles shown on contractor & admin maps."""
@@ -6184,7 +6194,7 @@ async def owner_surge_forecast(user=Depends(current_user)):
     forecasts.sort(key=lambda f: (0 if f["storm_warning"] else 1, -f["snow_cm_48h"]))
     zones = await list_surge_zones()
     open_jobs = await db.jobs.find({"status": "open", **LIVE}, {"_id": 0, "id": 1, "service_label": 1, "address": 1, "lat": 1, "lng": 1, "price": 1}).to_list(100)
-    return {"scanned_cities": len(points), "forecasts": forecasts, "zones": zones, "open_jobs": open_jobs}
+    return {"scanned_cities": len(points), "forecasts": forecasts, "zones": zones, "open_jobs": open_jobs, "carto_api_key": _carto_api_key()}
 
 
 # ---------------------------------------------------------------- sample data (clearly labelled, removable by the owner)

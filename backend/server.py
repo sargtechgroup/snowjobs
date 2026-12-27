@@ -519,11 +519,37 @@ async def google_callback(request: Request, code: Optional[str] = None, state: O
                                     "picture": info.get("picture"), "google_sub": info["sub"],
                                     "expires_at": now() + timedelta(minutes=2)})
     base_return = item["return_uri"].split("#")[0]
-    if urlparse(base_return).scheme in ("http", "https"):
+    parsed_ret = urlparse(base_return)
+    if parsed_ret.scheme in ("http", "https"):
         dest = f"{base_return}#session_id={one_time}"
-    else:
-        sep = "&" if "?" in base_return else "?"
-        dest = f"{base_return}{sep}session_id={one_time}"
+        res = RedirectResponse(dest, 303)
+        res.delete_cookie("google_state", path="/")
+        return res
+
+    sep = "&" if "?" in base_return else "?"
+    dest = f"{base_return}{sep}session_id={one_time}"
+    ua = (request.headers.get("user-agent") or "").lower()
+    if "android" in ua and parsed_ret.scheme in ("exp", "exps", "frontend", "groundworkr"):
+        # Android Chrome Custom Tabs blocks bare 303 redirects to custom schemes (exp://);
+        # an instant HTML redirect using Android's intent:// URI hands the session directly back to Expo Go.
+        scheme = parsed_ret.scheme
+        after_scheme = dest[len(scheme) + 3:]  # strip "<scheme>://"
+        pkg = "host.exp.exponent" if scheme in ("exp", "exps") else "com.sargtechgroup.groundworkr"
+        intent_url = f"intent://{after_scheme}#Intent;scheme={scheme};package={pkg};end"
+        html = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Returning to GroundWorkr…</title>
+<style>body{{font-family:-apple-system,Segoe UI,sans-serif;background:#F6F7F4;color:#101812;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center}}
+.card{{background:#fff;border:1px solid #E1E5DF;border-radius:18px;padding:28px;max-width:360px;width:100%;box-shadow:0 12px 30px rgba(0,0,0,.08)}}
+.btn{{display:inline-block;margin-top:16px;background:#2F5233;color:#fff;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:10px}}</style></head>
+<body><div class="card"><h2 style="margin:0 0 8px;color:#2F5233">Signed in to GroundWorkr</h2>
+<p style="margin:0;color:#5A655D;font-size:14px">Returning you to the app…</p>
+<a id="openBtn" class="btn" href="{intent_url}">Open GroundWorkr</a></div>
+<script>window.location.replace({json.dumps(intent_url)});setTimeout(function(){{window.location.href={json.dumps(dest)};}},600);</script>
+</body></html>"""
+        res = HTMLResponse(html)
+        res.delete_cookie("google_state", path="/")
+        return res
+
     res = RedirectResponse(dest, 303)
     res.delete_cookie("google_state", path="/")
     return res

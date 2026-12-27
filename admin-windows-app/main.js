@@ -26,8 +26,10 @@ function createWindow() {
   const serverUrl = process.env.GROUNDWORKR_ADMIN_URL || cfg.serverUrl || DEFAULT_URL;
 
   const iconCandidate = path.join(__dirname, "..", "frontend", "assets", "images", "icon.png");
+  // Use a standard Chrome User-Agent so Google Sign-In works cleanly inside the Staff Portal
+  const cleanUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
   mainWindow = new BrowserWindow({
-    title: "GroundWorkr Admin — Operations Console",
+    title: "GroundWorkr Staff — Operations Console",
     width: 1380,
     height: 880,
     minWidth: 960,
@@ -41,6 +43,7 @@ function createWindow() {
       sandbox: true,
     },
   });
+  mainWindow.webContents.setUserAgent(cleanUA);
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     shell.openExternal(url);
@@ -59,7 +62,7 @@ function createWindow() {
     mainWindow.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
   });
 
-  mainWindow.loadURL(serverUrl);
+  mainWindow.loadURL(serverUrl, { userAgent: cleanUA });
 
   const menu = Menu.buildFromTemplate([
     {

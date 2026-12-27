@@ -2217,56 +2217,97 @@ class JobIn(EstimateIn):
 
 @api.get("/address/autocomplete")
 async def address_autocomplete(q: str = ""):
-    """Live Canada & USA street address autocomplete (OpenStreetMap Nominatim + Photon fallback)."""
+    """Live Canadian street address autocomplete with exact house numbers (ArcGIS Canada + Nominatim fallback)."""
     query = q.strip()
     if len(query) < 3:
         return {"suggestions": []}
     suggestions = []
+    seen: set[str] = set()
+    # 1) ArcGIS World Geocoder (free, full Canadian municipal house-number & postal-code accuracy)
     try:
-        async with httpx.AsyncClient(timeout=6) as c:
+        async with httpx.AsyncClient(timeout=5) as c:
             r = await c.get(
-                "https://nominatim.openstreetmap.org/search",
+                "https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates",
                 params={
-                    "q": query,
-                    "format": "json",
-                    "addressdetails": 1,
-                    "countrycodes": "ca" if _CANADA_ONLY else "ca,us",
-                    "limit": 6,
+                    "SingleLine": query,
+                    "sourceCountry": "CAN" if _CANADA_ONLY else "CAN,USA",
+                    "f": "json",
+                    "outFields": "Match_addr,StAddr,City,RegionAbbr,Postal,Country",
+                    "maxLocations": 6,
                 },
-                headers={"User-Agent": "GroundWorkr/1.0 (https://groundworkr.com)"},
             )
             if r.status_code == 200:
-                for item in (r.json() or [])[:6]:
-                    addr = item.get("address") or {}
-                    street_num = addr.get("house_number") or ""
-                    road = addr.get("road") or addr.get("pedestrian") or addr.get("residential") or ""
-                    city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("municipality") or ""
-                    state = addr.get("state") or addr.get("province") or ""
-                    postcode = addr.get("postcode") or ""
-                    country = addr.get("country_code", "").upper()
-                    parts = []
-                    line1 = " ".join(p for p in (street_num, road) if p).strip()
-                    if line1:
-                        parts.append(line1)
-                    if city:
-                        parts.append(city)
-                    if state:
-                        parts.append(state)
-                    if postcode:
-                        parts.append(postcode)
-                    if country:
-                        parts.append(country)
-                    label = ", ".join(parts) if parts else item.get("display_name", "")
-                    if label:
-                        suggestions.append({
-                            "label": label,
-                            "display_name": item.get("display_name") or label,
-                            "lat": float(item["lat"]),
-                            "lng": float(item["lon"]),
-                        })
+                for cand in (r.json().get("candidates") or [])[:6]:
+                    attrs = cand.get("attributes") or {}
+                    loc = cand.get("location") or {}
+                    label = (attrs.get("Match_addr") or cand.get("address") or "").strip()
+                    if not label or loc.get("y") is None or loc.get("x") is None:
+                        continue
+                    key = label.lower()
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    suggestions.append({
+                        "label": label,
+                        "display_name": label,
+                        "lat": float(loc["y"]),
+                        "lng": float(loc["x"]),
+                    })
     except Exception as exc:
-        logger.warning("address_autocomplete error: %s", exc)
-    return {"suggestions": suggestions}
+        logger.warning("arcgis address_autocomplete error: %s", exc)
+
+    # 2) Nominatim fallback (preserve typed house number if OSM returns a street-only match & deduplicate)
+    if not suggestions:
+        import re as _re
+        typed_num_m = _re.match(r"^(\d+[A-Za-z]?)\s+", query)
+        typed_num = typed_num_m.group(1) if typed_num_m else ""
+        try:
+            async with httpx.AsyncClient(timeout=6) as c:
+                r = await c.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={
+                        "q": query,
+                        "format": "json",
+                        "addressdetails": 1,
+                        "countrycodes": "ca" if _CANADA_ONLY else "ca,us",
+                        "limit": 8,
+                    },
+                    headers={"User-Agent": "GroundWorkr/1.0 (https://groundworkr.com)"},
+                )
+                if r.status_code == 200:
+                    for item in (r.json() or [])[:8]:
+                        addr = item.get("address") or {}
+                        street_num = addr.get("house_number") or typed_num
+                        road = addr.get("road") or addr.get("pedestrian") or addr.get("residential") or ""
+                        city = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("municipality") or ""
+                        state = addr.get("state") or addr.get("province") or ""
+                        postcode = addr.get("postcode") or ""
+                        country = addr.get("country_code", "").upper()
+                        parts = []
+                        line1 = " ".join(p for p in (street_num, road) if p).strip()
+                        if line1:
+                            parts.append(line1)
+                        if city:
+                            parts.append(city)
+                        if state:
+                            parts.append(state)
+                        if postcode:
+                            parts.append(postcode)
+                        if country:
+                            parts.append(country)
+                        label = ", ".join(parts) if parts else item.get("display_name", "")
+                        key = label.lower()
+                        if label and key not in seen:
+                            seen.add(key)
+                            suggestions.append({
+                                "label": label,
+                                "display_name": item.get("display_name") or label,
+                                "lat": float(item["lat"]),
+                                "lng": float(item["lon"]),
+                            })
+        except Exception as exc:
+            logger.warning("nominatim address_autocomplete error: %s", exc)
+    return {"suggestions": suggestions[:6]}
 
 
 LIVE = {"is_deleted": {"$ne": True}}

@@ -4278,6 +4278,37 @@ async def staff_auth(body: StaffAuthIn, request: Request):
     }
 
 
+@api.post("/staff/auth/google")
+async def staff_auth_google(body: SessionIn, request: Request):
+    """Exchange a one-time Google OAuth code (#session_id=g_...) for a Staff Portal token (requires is_staff or is_owner)."""
+    ip = _client_ip(request)
+    _check_ip_rate_limit(ip)
+    if not body.session_id.startswith("g_"):
+        raise HTTPException(400, "Invalid Google sign-in code")
+    key = digest(body.session_id)
+    data = await db.auth_codes.find_one({"code": key}, {"_id": 0})
+    await db.auth_codes.delete_one({"code": key})
+    if not data or _parse_dt(data["expires_at"]) < now():
+        raise HTTPException(401, "Sign-in expired. Please try again.")
+    email = (data.get("email") or "").strip().lower()
+    user = await db.users.find_one({"email": email}, {"_id": 0})
+    if not user or not (user.get("is_staff") or user.get("is_owner")):
+        _record_ip_failure(ip)
+        raise HTTPException(403, f"{email} does not have Staff Portal access. Ask a Super Admin to enable Staff on your account.")
+    token = _make_staff_token(user["user_id"])
+    return {
+        "token": token,
+        "access_level": "staff",
+        "user": {
+            "user_id": user["user_id"],
+            "name": user.get("name") or "Staff Member",
+            "email": user.get("email"),
+            "is_staff": True,
+            "is_owner": False,
+        },
+    }
+
+
 @api.get("/vault/config")
 async def vault_config(request: Request):
     """Returns active security layers for the hidden Super Admin Vault (IP-allowlisted)."""

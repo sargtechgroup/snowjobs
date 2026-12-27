@@ -1696,15 +1696,33 @@
       const pending = (state.data.contractors || []).filter((c) => c.vetting_status === "pending");
       $("overviewPendingWrap").innerHTML = pending.length === 0
         ? `<div class="empty">No pending contractor applications.</div>`
-        : `<table><thead><tr><th>Contractor</th><th>Phone / Experience</th><th>Actions</th></tr></thead><tbody>` +
-          pending.map((c) => `<tr>
-            <td><div class="cell-main">${esc(c.name || "Unnamed")}</div><div class="cell-sub">${esc(c.email)}</div></td>
-            <td><div>${esc(c.vetting?.phone || "—")}</div><div class="cell-sub">${esc(c.vetting?.experience || "No notes")}</div></td>
+        : `<table><thead><tr><th>Contractor</th><th>Phone / Experience</th><th>Submitted Docs &amp; Checks</th><th>Actions</th></tr></thead><tbody>` +
+          pending.map((c) => {
+            const v = c.vetting || {};
+            const leg = v.legal_attestations || {};
+            const equip = Array.isArray(c.equipment) ? c.equipment : [];
+            return `<tr>
+            <td>
+              <div class="cell-main">${esc(c.name || "Unnamed")}</div>
+              <div class="cell-sub">${esc(c.email)}</div>
+              ${v.submitted_at ? `<div class="cell-sub">Applied ${fmtDate(v.submitted_at)}</div>` : ""}
+            </td>
+            <td><div>${esc(v.phone || "—")}</div><div class="cell-sub">${esc(v.experience || "No notes")}</div></td>
+            <td>
+              <div class="actions-row" style="gap:4px;">
+                ${v.id_photo ? '<span class="badge badge-green">Photo ID ✓</span>' : '<span class="badge badge-red">No ID</span>'}
+                ${v.coi_photo ? '<span class="badge badge-green">COI Insured ✓</span>' : '<span class="badge badge-gray">No COI</span>'}
+                ${leg.accepted_at ? '<span class="badge badge-blue">4/4 Legal ✓</span>' : ""}
+                ${equip.length ? `<span class="badge badge-gray">${equip.length} Equipment</span>` : ""}
+              </div>
+            </td>
             <td><div class="actions-row">
+              <button class="btn btn-primary btn-sm" onclick="viewProfile('${esc(c.user_id)}')">Review Application</button>
               <button class="btn btn-success btn-sm" onclick="decideContractor('${esc(c.user_id)}', true)">Approve</button>
               <button class="btn btn-danger btn-sm" onclick="decideContractor('${esc(c.user_id)}', false)">Reject</button>
             </div></td>
-          </tr>`).join("") + `</tbody></table>`;
+          </tr>`;
+          }).join("") + `</tbody></table>`;
 
       const jobs = (state.data.jobs || []).slice(0, 8);
       $("overviewJobsWrap").innerHTML = jobs.length === 0
@@ -2702,6 +2720,17 @@
         $("pmTitle").textContent = u.name || "Unnamed User";
         $("pmSub").textContent = `${u.email || "—"} · Role: ${u.role || "unset"} · Joined ${fmtDate(u.created_at)}`;
         $("pmBody").innerHTML = `
+          ${u.vetting_status === "pending" ? `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:#FFF8EB;border:1px solid #F3D19E;border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+              <div>
+                <strong style="color:#8A5300;">Pending Contractor Application</strong>
+                <div class="cell-sub">Submitted ${fmtDate(v.submitted_at)} · Review ID photo, equipment, COI, and legal confirmations below before approving.</div>
+              </div>
+              <div class="actions-row">
+                <button class="btn btn-success btn-sm" onclick="decideContractor('${esc(u.user_id)}', true).then(() => $('profileModal').classList.remove('open'))">Approve Application</button>
+                <button class="btn btn-danger btn-sm" onclick="decideContractor('${esc(u.user_id)}', false).then(() => $('profileModal').classList.remove('open'))">Reject Application</button>
+              </div>
+            </div>` : ""}
           <div class="profile-grid">
             <div class="profile-box">
               <h4>Identity &amp; UUIDs</h4>
@@ -2722,7 +2751,7 @@
               <div><strong>Card:</strong> ${u.card?.last4 ? esc((u.card.brand || "Card") + " •••• " + u.card.last4) : (u.has_card ? "Saved" : "None")}</div>
               <div><strong>Stripe Connect:</strong> ${u.payouts_enabled ? "Payouts Enabled" : (u.stripe_account_id ? "Onboarding" : "Not Connected")}</div>
               <div><strong>Terms Accepted:</strong> ${fmtDate(u.terms_accepted_at)} (${esc(u.terms_version || "—")})</div>
-              <div><strong>Contractor Legal:</strong> ${leg.accepted_at ? "All 4 confirmed " + fmtDate(leg.accepted_at) : "Not submitted"}</div>
+              <div><strong>Contractor Legal:</strong> ${leg.accepted_at ? `All 4 confirmed ${fmtDate(leg.accepted_at)}${leg.ip_address ? ` (IP ${esc(leg.ip_address)})` : ""}` : "Not submitted"}</div>
             </div>
             <div class="profile-box">
               <h4>Equipment &amp; Vetting</h4>
@@ -2735,8 +2764,8 @@
           ${v.experience ? `<div class="profile-box" style="margin-bottom:12px;"><h4>Contractor Experience Notes</h4><div>${esc(v.experience)}</div></div>` : ""}
           ${(v.id_photo || v.coi_photo) ? `
             <div class="profile-grid">
-              ${v.id_photo ? `<div class="profile-box"><h4>Government Photo ID</h4><img src="${fileLink(v.id_photo)}" style="width:100%;max-height:220px;object-fit:contain;border-radius:8px;margin-top:6px;" /></div>` : ""}
-              ${v.coi_photo ? `<div class="profile-box"><h4>Certificate of Insurance (COI)</h4><img src="${fileLink(v.coi_photo)}" style="width:100%;max-height:220px;object-fit:contain;border-radius:8px;margin-top:6px;" /></div>` : ""}
+              ${v.id_photo ? `<div class="profile-box"><h4>Government Photo ID <a href="${fileLink(v.id_photo)}" target="_blank" style="font-size:11px;font-weight:600;margin-left:6px;">Open full size ↗</a></h4><a href="${fileLink(v.id_photo)}" target="_blank"><img src="${fileLink(v.id_photo)}" style="width:100%;max-height:240px;object-fit:contain;border-radius:8px;margin-top:6px;background:#f7f7f5;" /></a></div>` : ""}
+              ${v.coi_photo ? `<div class="profile-box"><h4>Certificate of Insurance (COI) <a href="${fileLink(v.coi_photo)}" target="_blank" style="font-size:11px;font-weight:600;margin-left:6px;">Open full size ↗</a></h4><a href="${fileLink(v.coi_photo)}" target="_blank"><img src="${fileLink(v.coi_photo)}" style="width:100%;max-height:240px;object-fit:contain;border-radius:8px;margin-top:6px;background:#f7f7f5;" /></a></div>` : ""}
             </div>` : ""}
           <h3 style="margin:14px 0 8px;font-size:14px;">Recent Jobs (${d.client_jobs.length + d.contractor_jobs.length})</h3>
           ${(d.client_jobs.length + d.contractor_jobs.length) === 0 ? `<div class="empty">No jobs yet.</div>` : `

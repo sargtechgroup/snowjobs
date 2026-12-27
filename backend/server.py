@@ -5187,6 +5187,7 @@ async def owner_dashboard(user=Depends(current_user)):
         "email": u.get("email"),
         "vetting_status": u.get("vetting_status") or "pending",
         "vetting": u.get("vetting") or {},
+        "equipment": list(u.get("equipment") or []),
         "rating": u.get("rating", 5.0),
         "rating_count": u.get("rating_count", 0),
         "payouts_enabled": bool(u.get("payouts_enabled")),

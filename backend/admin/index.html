@@ -641,6 +641,7 @@
           <p id="pageSub">Live metrics across payments, users, contractors, and jobs.</p>
         </div>
         <div class="topbar-actions">
+          <button id="staffPwBtn" class="btn btn-outline" type="button" style="display:none;" onclick="openOwnPasswordModal()">Windows App Password</button>
           <button id="refreshBtn" class="btn btn-outline" type="button">Refresh</button>
           <button id="snowCheckBtn" class="btn btn-primary super-admin-only" type="button">Run Snow Check</button>
         </div>
@@ -1151,6 +1152,41 @@
     </div>
   </div>
 
+  <!-- Staff / Windows App Password Modal -->
+  <div id="staffPwModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:480px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:12px;">
+        <div>
+          <h2 id="spwTitle" style="margin:0;font-size:19px;">Windows App Password</h2>
+          <div id="spwSub" class="cell-sub"></div>
+        </div>
+        <button class="btn btn-outline btn-sm" type="button" onclick="$('staffPwModal').classList.remove('open')">Close</button>
+      </div>
+      <div style="margin-top:14px;">
+        <p id="spwDesc" class="sub" style="margin:0 0 14px 0;font-size:13px;line-height:1.45;">
+          Generate a strong password to sign in to the GroundWorkr Windows Desktop App or Staff Portal with your email.
+        </p>
+        <button id="spwGenBtn" class="btn btn-primary btn-block" type="button" onclick="handleGeneratePassword()">Generate Strong Password</button>
+        <div id="spwResultBox" style="display:none;margin-top:14px;background:#F0F7F2;border:1px solid #B7DEC2;border-radius:12px;padding:14px;">
+          <div style="font-size:12px;color:#2F5233;font-weight:700;margin-bottom:4px;">GENERATED CREDENTIALS (SAVE NOW)</div>
+          <div style="font-size:13px;margin-bottom:6px;">Email: <strong id="spwOutEmail" class="mono"></strong></div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <input id="spwOutPassword" type="text" readonly class="mono" style="font-weight:700;font-size:15px;background:#fff;" />
+            <button class="btn btn-primary btn-sm" type="button" onclick="copyGeneratedPassword()">Copy</button>
+          </div>
+          <div style="font-size:11px;color:#4C5D52;margin-top:8px;">Use this email &amp; password in the GroundWorkr Windows App. For security, this password is only shown once.</div>
+        </div>
+        <div id="spwCustomWrap" style="display:none;margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
+          <label class="field-label" for="spwCustomInput">Or set a custom password (min 10 chars, upper, lower, number &amp; symbol)</label>
+          <div style="display:flex;gap:8px;margin-top:6px;">
+            <input id="spwCustomInput" type="password" placeholder="Enter custom password" />
+            <button id="spwSaveCustomBtn" class="btn btn-outline" type="button" onclick="saveCustomUserPassword()">Save</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Full Profile Inspector Modal -->
   <div id="profileModal" class="modal-backdrop">
     <div class="modal-card">
@@ -1307,11 +1343,74 @@
         }).catch(() => syncLoginFields());
       } else {
         document.title = "GroundWorkr — Staff Portal";
-        if ($("staffGoogleBtn")) {
-          $("staffGoogleBtn").href = `/api/auth/google/start?return_uri=${encodeURIComponent(window.location.origin + "/staff")}`;
+        if ($("staffPwBtn")) $("staffPwBtn").style.display = "inline-flex";
+        const isDesktop = Boolean(window.groundworkrDesktop && window.groundworkrDesktop.isDesktopApp);
+        const searchParams = new URLSearchParams(window.location.search || "");
+        const isDesktopDone = searchParams.get("desktop_done") === "1";
+
+        if (isDesktopDone) {
+          // Browser tab completed OAuth for the Windows Desktop App — leave the one-time code for the app's poll to consume
+          window.history.replaceState({}, "", window.location.pathname);
+          $("loginHeading").textContent = "Signed in to GroundWorkr!";
+          $("loginSub").textContent = "You can close this browser tab and return to the GroundWorkr Windows App — it is signing you in automatically.";
+          if ($("loginForm")) $("loginForm").style.display = "none";
+          $("loginError").style.display = "block";
+          $("loginError").style.background = "#E6F4EA";
+          $("loginError").style.color = "#1F6E43";
+          $("loginError").style.borderColor = "#B7DEC2";
+          $("loginError").textContent = "Google authentication complete. Return to the GroundWorkr Windows App now.";
+        } else if ($("staffGoogleBtn")) {
+          if (isDesktop && typeof window.groundworkrDesktop.openExternal === "function") {
+            $("staffGoogleBtn").href = "#";
+            $("staffGoogleBtn").addEventListener("click", (ev) => {
+              ev.preventDefault();
+              $("loginError").style.display = "none";
+              const pollId = `win_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+              const returnUri = `${window.location.origin}/staff?desktop_done=1`;
+              const startUrl = `${window.location.origin}/api/auth/google/start?return_uri=${encodeURIComponent(returnUri)}&poll_id=${encodeURIComponent(pollId)}`;
+              window.groundworkrDesktop.openExternal(startUrl);
+              $("staffGoogleBtn").querySelector("span").textContent = "Waiting for Google Sign-In in browser…";
+              let attempts = 0;
+              if (window.__gwDesktopPoll) clearInterval(window.__gwDesktopPoll);
+              window.__gwDesktopPoll = setInterval(async () => {
+                attempts += 1;
+                if (attempts > 180) {
+                  clearInterval(window.__gwDesktopPoll);
+                  $("staffGoogleBtn").querySelector("span").textContent = "Sign in with Google (Staff)";
+                  return;
+                }
+                try {
+                  const pr = await fetch(`/api/auth/google/poll/${encodeURIComponent(pollId)}`);
+                  if (!pr.ok) return;
+                  const pj = await pr.json();
+                  if (pj && pj.ready && pj.session_id) {
+                    clearInterval(window.__gwDesktopPoll);
+                    $("staffGoogleBtn").querySelector("span").textContent = "Completing sign-in…";
+                    const res = await apiFetch("/api/staff/auth/google", {
+                      method: "POST",
+                      body: JSON.stringify({ session_id: pj.session_id }),
+                    });
+                    state.token = res.token;
+                    state.accessLevel = "staff";
+                    localStorage.setItem(TOKEN_KEY, state.token);
+                    $("staffGoogleBtn").querySelector("span").textContent = "Sign in with Google (Staff)";
+                    showApp();
+                    loadDashboard();
+                  }
+                } catch (err) {
+                  clearInterval(window.__gwDesktopPoll);
+                  $("staffGoogleBtn").querySelector("span").textContent = "Sign in with Google (Staff)";
+                  $("loginError").textContent = err.message || "Google sign-in failed";
+                  $("loginError").style.display = "block";
+                }
+              }, 1000);
+            });
+          } else {
+            $("staffGoogleBtn").href = `/api/auth/google/start?return_uri=${encodeURIComponent(window.location.origin + "/staff")}`;
+          }
         }
-        // Handle Google OAuth return on /staff (#session_id=g_...)
-        const hashMatch = (window.location.hash || "").match(/session_id=([^&]+)/);
+        // Handle Google OAuth return on /staff (#session_id=g_...) for regular web browsers
+        const hashMatch = !isDesktopDone && (window.location.hash || "").match(/session_id=([^&]+)/);
         if (hashMatch) {
           const sid = decodeURIComponent(hashMatch[1]);
           window.history.replaceState({}, "", window.location.pathname);
@@ -2271,13 +2370,83 @@
       }
     };
 
-    window.setUserPassword = async (userId, label) => {
-      const pw = prompt(`Set a password for ${label} (min 10 chars, upper, lower, number & symbol):`);
-      if (!pw) return;
+    let _spwTargetUserId = null;
+    window.openOwnPasswordModal = () => {
+      _spwTargetUserId = null;
+      $("spwTitle").textContent = "Windows App Password";
+      $("spwSub").textContent = "Generate a password for your own Staff account";
+      $("spwDesc").textContent = "Click below to generate a strong password you can use with your staff email to sign in to the GroundWorkr Windows Desktop App.";
+      $("spwResultBox").style.display = "none";
+      $("spwCustomWrap").style.display = "none";
+      $("spwGenBtn").textContent = "Generate Windows App Password";
+      $("staffPwModal").classList.add("open");
+    };
+
+    window.setUserPassword = (userId, label) => {
+      _spwTargetUserId = userId;
+      $("spwTitle").textContent = "Set / Generate Password";
+      $("spwSub").textContent = label;
+      $("spwDesc").textContent = `Generate a ready-to-use Windows App & Staff Portal password for ${label}, or enter a custom one below.`;
+      $("spwResultBox").style.display = "none";
+      $("spwCustomWrap").style.display = "block";
+      $("spwCustomInput").value = "";
+      $("spwGenBtn").textContent = "Generate Strong Password";
+      $("staffPwModal").classList.add("open");
+    };
+
+    window.handleGeneratePassword = async () => {
+      const btn = $("spwGenBtn");
+      btn.disabled = true;
+      const orig = btn.textContent;
+      btn.textContent = "Generating…";
       try {
-        await apiFetch(`/api/owner/users/${userId}`, { method: "PATCH", body: JSON.stringify({ password: pw }) });
-        toast(`Password set for ${label}`);
-      } catch (err) { toast(err.message, true); }
+        const endpoint = _spwTargetUserId
+          ? `/api/owner/users/${encodeURIComponent(_spwTargetUserId)}/generate-password`
+          : "/api/staff/generate-password";
+        const res = await apiFetch(endpoint, { method: "POST" });
+        $("spwOutEmail").textContent = res.email || "—";
+        $("spwOutPassword").value = res.password || "";
+        $("spwResultBox").style.display = "block";
+        toast("Windows App password generated");
+      } catch (err) {
+        toast(err.message || "Could not generate password", true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = orig;
+      }
+    };
+
+    window.saveCustomUserPassword = async () => {
+      if (!_spwTargetUserId) return;
+      const pw = $("spwCustomInput").value;
+      if (!pw) { toast("Enter a password first", true); return; }
+      const btn = $("spwSaveCustomBtn");
+      btn.disabled = true;
+      try {
+        await apiFetch(`/api/owner/users/${encodeURIComponent(_spwTargetUserId)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ password: pw }),
+        });
+        toast("Custom password saved");
+        $("spwCustomInput").value = "";
+      } catch (err) {
+        toast(err.message || "Could not save password", true);
+      } finally {
+        btn.disabled = false;
+      }
+    };
+
+    window.copyGeneratedPassword = async () => {
+      const val = $("spwOutPassword").value;
+      if (!val) return;
+      try {
+        await navigator.clipboard.writeText(val);
+        toast("Password copied to clipboard");
+      } catch {
+        $("spwOutPassword").select();
+        document.execCommand("copy");
+        toast("Password copied");
+      }
     };
 
     window.updateUser = async (userId, patch) => {

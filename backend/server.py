@@ -4665,6 +4665,24 @@ class Vault2FAIn(BaseModel):
     code: str = Field(..., min_length=6, max_length=6)
 
 
+def _generate_strong_password() -> str:
+    """Generate a readable 16-char password guaranteed to pass _validate_password_strength."""
+    uppers = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+    lowers = "abcdefghijkmnopqrstuvwxyz"
+    digits = "23456789"
+    symbols = "!@#$%&*"
+    pool = uppers + lowers + digits
+    parts = [
+        secrets.choice(uppers),
+        secrets.choice(lowers),
+        secrets.choice(digits),
+        secrets.choice(symbols),
+    ] + [secrets.choice(pool) for _ in range(10)]
+    secrets.SystemRandom().shuffle(parts)
+    raw = "".join(parts)
+    return f"Gw-{raw[:4]}-{raw[4:8]}-{raw[8:]}"
+
+
 @api.post("/staff/auth")
 async def staff_auth(body: StaffAuthIn, request: Request):
     """Office Worker / Staff Portal login ONLY. Issues a staff-scoped token (never Super Admin)."""
@@ -4674,6 +4692,11 @@ async def staff_auth(body: StaffAuthIn, request: Request):
     user = await db.users.find_one({"email": email}, {"_id": 0})
     stored_hash = (user or {}).get("password_hash") or _DUMMY_PASSWORD_HASH
     ok = await run_in_threadpool(_verify_password_sync, body.password, stored_hash)
+    if user and not user.get("password_hash") and (user.get("is_staff") or user.get("is_owner")):
+        raise HTTPException(
+            401,
+            "No Windows App password set yet. Sign in with Google on the Staff Portal and click 'Windows App Password', or ask a Super Admin to generate one.",
+        )
     if not user or not user.get("password_hash") or not ok:
         _record_ip_failure(ip)
         raise HTTPException(401, "Invalid staff email or password")
@@ -4691,6 +4714,26 @@ async def staff_auth(body: StaffAuthIn, request: Request):
             "is_owner": False,
         },
     }
+
+
+@api.post("/staff/generate-password")
+async def staff_generate_own_password(user=Depends(current_user)):
+    """Allows an authenticated staff member or admin to generate a strong password for the Windows App."""
+    if not (user.get("is_staff") or user.get("is_owner")):
+        raise HTTPException(403, "Staff access required")
+    uid = user.get("user_id")
+    if not uid or uid == "admin":
+        raise HTTPException(400, "Master Vault login does not have a personal staff email. Generate a password from the Users & Staff tab instead.")
+    target = await db.users.find_one({"user_id": uid}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "Staff user account not found")
+    pw = _generate_strong_password()
+    pw_hash = await run_in_threadpool(_hash_password_sync, pw)
+    await db.users.update_one(
+        {"user_id": uid},
+        {"$set": {"password_hash": pw_hash, "failed_login_attempts": 0, "locked_until": None, "updated_at": now().isoformat()}},
+    )
+    return {"ok": True, "email": target.get("email") or "", "name": target.get("name") or "Staff Member", "password": pw}
 
 
 @api.post("/staff/auth/google")
@@ -4985,6 +5028,28 @@ async def owner_update_user(user_id: str, body: OwnerUserUpdateIn, user=Depends(
     if not res.matched_count:
         raise HTTPException(404, "User not found")
     return {"ok": True}
+
+
+@api.post("/owner/users/{user_id}/generate-password")
+async def owner_generate_user_password(user_id: str, user=Depends(current_user)):
+    """Super Admin Vault: generate a strong one-click Windows App / Staff Portal password for any user."""
+    require_owner(user)
+    target = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "User not found")
+    pw = _generate_strong_password()
+    pw_hash = await run_in_threadpool(_hash_password_sync, pw)
+    await db.users.update_one(
+        {"user_id": user_id},
+        {"$set": {"password_hash": pw_hash, "failed_login_attempts": 0, "locked_until": None, "updated_at": now().isoformat()}},
+    )
+    return {
+        "ok": True,
+        "user_id": user_id,
+        "email": target.get("email") or "",
+        "name": target.get("name") or "",
+        "password": pw,
+    }
 
 
 class AdminCreditsIn(BaseModel):

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, shell, dialog } = require("electron");
+const { app, BrowserWindow, Menu, shell, dialog, ipcMain } = require("electron");
 const path = require("path");
 const fs = require("fs");
 
@@ -132,6 +132,18 @@ function createWindow() {
   ]);
   Menu.setApplicationMenu(menu);
 }
+
+ipcMain.handle("open-external", (_event, url) => {
+  if (
+    typeof url === "string" &&
+    (url.startsWith("https://groundworkr.com/") ||
+      url.startsWith("https://www.groundworkr.com/") ||
+      url.startsWith("http://localhost:"))
+  ) {
+    return shell.openExternal(url);
+  }
+  return false;
+});
 
 app.whenReady().then(() => {
   createWindow();

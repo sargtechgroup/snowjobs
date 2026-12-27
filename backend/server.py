@@ -1992,7 +1992,13 @@ class PayPalOrderIn(BaseModel):
     order_id: str = Field(..., min_length=5, max_length=120)
 
 
-class PayPalJobOrderIn(JobIn):
+class PayPalJobOrderIn(EstimateIn):
+    address: str = Field(min_length=3, max_length=200)
+    notes: str = Field("", max_length=1000)
+    scheduled_for: str = Field("", max_length=60)
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+    payment_method: Literal["credits", "card"] = "card"
     origin_url: str = Field(..., min_length=8, max_length=200)
 
 

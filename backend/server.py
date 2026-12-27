@@ -5,6 +5,7 @@ import hashlib
 import logging
 import os
 import secrets
+import time
 import uuid
 from contextlib import suppress
 from html import escape
@@ -1296,7 +1297,13 @@ async def _paypal_request(method: str, path: str, json_body: Optional[dict] = No
         return {"ok": True}
     if r.status_code >= 400:
         logger.error("PayPal %s %s failed (%s): %s", method, path, r.status_code, r.text[:400])
-        raise HTTPException(502, f"PayPal error ({r.status_code}): please try again")
+        detail = ""
+        try:
+            err_j = r.json()
+            detail = (err_j.get("details") or [{}])[0].get("description") or err_j.get("message") or ""
+        except Exception:
+            detail = ""
+        raise HTTPException(502, f"PayPal error ({r.status_code}): {detail or 'please try again'}")
     return r.json() if r.text else {"ok": True}
 
 

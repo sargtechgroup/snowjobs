@@ -371,6 +371,10 @@ def public_user(u: dict) -> dict:
         "admin_review_tier": u.get("admin_review_tier"),
         "admin_review_reason": u.get("admin_review_reason"),
         "is_premium": bool(u.get("is_premium")),
+        "is_online": bool(u.get("is_online")),
+        "work_radius_km": int(u.get("work_radius_km") or 30),
+        "last_lat": u.get("last_lat"),
+        "last_lng": u.get("last_lng"),
         "contractor_ack": bool(u.get("independent_contractor_ack_at")),
         "has_card": bool(u.get("payment_method_id")) or (bool(u.get("is_demo")) and test_mode())}
 
@@ -2069,13 +2073,59 @@ def not_reserved_for_others(user_id: str) -> dict:
                     {"preferred_contractor_id": user_id}, {"offered_to": user_id}]}
 
 
+class ContractorAvailabilityIn(BaseModel):
+    is_online: bool
+    work_radius_km: Literal[10, 30, 100] = 30
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+@api.post("/contractor/availability")
+async def set_contractor_availability(body: ContractorAvailabilityIn, user=Depends(current_user)):
+    """Toggle contractor Online/Offline state and save chosen work radius (10km / 30km / 100km) + GPS location."""
+    require_contractor(user)
+    patch: dict = {
+        "is_online": body.is_online,
+        "work_radius_km": body.work_radius_km,
+        "updated_at": now().isoformat(),
+    }
+    if body.lat is not None and body.lng is not None:
+        patch["last_lat"] = float(body.lat)
+        patch["last_lng"] = float(body.lng)
+        patch["last_location_at"] = now().isoformat()
+    await db.users.update_one({"user_id": user["id"]}, {"$set": patch})
+    fresh = await db.users.find_one({"user_id": user["id"]}, {"_id": 0})
+    return public_user(fresh or {**user, **patch})
+
+
 @api.get("/jobs/open")
-async def open_jobs(service: Optional[str] = None, user=Depends(current_user)):
+async def open_jobs(
+    service: Optional[str] = None,
+    lat: Optional[float] = None,
+    lng: Optional[float] = None,
+    radius_km: Optional[int] = None,
+    user=Depends(current_user),
+):
     require_contractor(user)
     q = {"status": "open", "customer_id": {"$ne": user["id"]}, **not_reserved_for_others(user["id"]), **LIVE}
     if service:
         q["service"] = service
     items = await db.jobs.find(q, JOB_FIELDS).sort("created_at", -1).to_list(200)
+    # Apply work radius filter (10km / 30km / 100km) when contractor coordinates + radius are supplied
+    eff_lat = lat if lat is not None else user.get("last_lat")
+    eff_lng = lng if lng is not None else user.get("last_lng")
+    eff_rad = radius_km if radius_km in (10, 30, 100) else None
+    if eff_lat is not None and eff_lng is not None:
+        filtered = []
+        for j in items:
+            if j.get("lat") is not None and j.get("lng") is not None:
+                d_km = round(_haversine_km(float(eff_lat), float(eff_lng), float(j["lat"]), float(j["lng"])), 1)
+                j["distance_km"] = d_km
+                if eff_rad is None or d_km <= eff_rad:
+                    filtered.append(j)
+            elif eff_rad is None:
+                filtered.append(j)
+        items = filtered
     # Apply active geographic surge zones to open jobs on the contractor map (scaling both 70% contractor payout & 30% platform fee).
     now_iso = now().isoformat()
     zones = [z for z in await db.surge_zones.find({}, {"_id": 0}).to_list(200) if (z.get("expires_at") or "") > now_iso]

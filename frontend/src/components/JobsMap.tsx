@@ -2,11 +2,11 @@ import React from "react";
 import { View } from "react-native";
 import { WebView } from "react-native-webview";
 
-import { mapHtml, Pin, SurgeZone } from "@/src/components/mapHtml";
+import { mapHtml, Pin, SurgeZone, WorkRadius } from "@/src/components/mapHtml";
 import { radius } from "@/src/fonts";
 import { useTheme } from "@/src/theme";
 
-export function JobsMap({ pins, zones = [], onSelect, height = 240, fullScreen = false }: { pins: Pin[]; zones?: SurgeZone[]; onSelect: (id: string) => void; height?: number; fullScreen?: boolean }) {
+export function JobsMap({ pins, zones = [], workRadius = null, onSelect, height = 240, fullScreen = false }: { pins: Pin[]; zones?: SurgeZone[]; workRadius?: WorkRadius | null; onSelect: (id: string) => void; height?: number; fullScreen?: boolean }) {
   const { colors } = useTheme();
   return (
     <View
@@ -19,7 +19,7 @@ export function JobsMap({ pins, zones = [], onSelect, height = 240, fullScreen =
     >
       <WebView
         originWhitelist={["*"]}
-        source={{ html: mapHtml(pins, zones) }}
+        source={{ html: mapHtml(pins, zones, workRadius) }}
         onMessage={(e) => {
           try {
             const id = JSON.parse(e.nativeEvent.data).job;

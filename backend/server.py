@@ -4149,7 +4149,7 @@ async def job_receipt_json(job_id: str, user=Depends(current_user)):
         viewer = "customer"
     elif user["id"] == job.get("contractor_id"):
         viewer = "contractor"
-    elif user.get("is_owner"):
+    elif user.get("is_owner") or user.get("is_staff"):
         viewer = "owner"
     else:
         raise HTTPException(404, "Job not found")
@@ -4167,7 +4167,7 @@ async def job_receipt_html(job_id: str, request: Request, authorization: str = H
         viewer = "customer"
     elif user["id"] == job.get("contractor_id"):
         viewer = "contractor"
-    elif user.get("is_owner"):
+    elif user.get("is_owner") or user.get("is_staff"):
         viewer = "owner"
     else:
         raise HTTPException(404, "Job not found")

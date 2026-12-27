@@ -763,8 +763,8 @@
         <div class="card">
           <div class="card-header">
             <div>
-              <h2>Stripe Payment Transactions</h2>
-              <div class="sub">Card charges recorded in payment_transactions.</div>
+              <h2>Payment &amp; Credit Transactions</h2>
+              <div class="sub">PayPal, RevenueCat Credits, and card charges recorded in payment_transactions.</div>
             </div>
           </div>
           <div id="transactionsWrap" class="table-wrap"></div>
@@ -1734,7 +1734,10 @@
             <td>
               <div class="cell-main">${esc(j.service_label || j.service)}</div>
               <div class="cell-sub">${esc(j.address)}</div>
-              <div style="margin-top:4px;"><button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button></div>
+              <div class="actions-row" style="margin-top:4px;gap:4px;">
+                <button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button>
+                <a class="btn btn-outline btn-sm" style="text-decoration:none;" href="/api/jobs/${encodeURIComponent(j.id)}/receipt/html?auth=${encodeURIComponent(state.token)}" target="_blank">Receipt ↗</a>
+              </div>
             </td>
             <td>${statusBadge(j.status)}</td>
             <td class="cell-main">${money(j.price)}</td>
@@ -1772,7 +1775,10 @@
             <td>
               <div class="cell-main">${esc(j.service_label || j.service)}</div>
               <div class="cell-sub">${esc(j.address)}</div>
-              <div style="margin-top:4px;"><button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button></div>
+              <div class="actions-row" style="margin-top:4px;gap:4px;">
+                <button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button>
+                <a class="btn btn-outline btn-sm" style="text-decoration:none;" href="/api/jobs/${encodeURIComponent(j.id)}/receipt/html?auth=${encodeURIComponent(state.token)}" target="_blank">Receipt ↗</a>
+              </div>
             </td>
             <td><div class="cell-sub">Client: ${esc(j.customer_name || j.customer_id)}</div><div class="cell-sub">Pro: ${esc(j.contractor_name || j.contractor_id || "—")}</div></td>
             <td class="cell-main">${money(j.price)}</td>
@@ -1788,8 +1794,8 @@
 
       const txs = state.data.payments || [];
       $("transactionsWrap").innerHTML = txs.length === 0
-        ? `<div class="empty">No Stripe payment transactions recorded yet.</div>`
-        : `<table><thead><tr><th>Payment Intent</th><th>User ID</th><th>Job ID</th><th>Kind</th><th>Amount</th><th>Status</th><th>Date</th></tr></thead><tbody>` +
+        ? `<div class="empty">No payment transactions recorded yet.</div>`
+        : `<table><thead><tr><th>Payment Ref</th><th>User ID</th><th>Job ID</th><th>Kind</th><th>Amount</th><th>Status</th><th>Date</th><th>Receipt</th></tr></thead><tbody>` +
           txs.map((t) => `<tr>
             <td class="mono">${esc(t.stripe_payment_intent_id || t.session_id || "—")}</td>
             <td class="mono">${esc(t.user_id || "—")}</td>
@@ -1798,6 +1804,7 @@
             <td class="cell-main">${money((t.amount_cents || 0) / 100)}</td>
             <td>${statusBadge(t.payment_status || t.status)}</td>
             <td>${fmtDate(t.created_at)}</td>
+            <td>${t.job_id ? `<a class="btn btn-outline btn-sm" style="text-decoration:none;" href="/api/jobs/${encodeURIComponent(t.job_id)}/receipt/html?auth=${encodeURIComponent(state.token)}" target="_blank">View Receipt ↗</a>` : "—"}</td>
           </tr>`).join("") + `</tbody></table>`;
     }
 
@@ -1957,7 +1964,10 @@
             <td>
               <div class="cell-main">${esc(j.service_label || j.service)}</div>
               <div class="cell-sub">${esc(j.address)}</div>
-              <div style="margin-top:4px;"><button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button></div>
+              <div class="actions-row" style="margin-top:4px;gap:4px;">
+                <button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button>
+                <a class="btn btn-outline btn-sm" style="text-decoration:none;" href="/api/jobs/${encodeURIComponent(j.id)}/receipt/html?auth=${encodeURIComponent(state.token)}" target="_blank">Receipt ↗</a>
+              </div>
             </td>
             <td><div class="cell-main">${esc(disp.opened_by_name || j.contractor_name || "—")}</div><div class="cell-sub">${esc(disp.opened_by_role || "contractor")}</div></td>
             <td>${j.rating ? `★ ${j.rating.stars} <div class="cell-sub">${esc(j.rating.comment || "")}</div>` : "—"}</td>
@@ -2002,7 +2012,10 @@
             <td>
               <div class="cell-main">${esc(j.service_label || j.service)}</div>
               <div class="cell-sub">${esc(j.address)}</div>
-              <div style="margin-top:4px;"><button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button></div>
+              <div class="actions-row" style="margin-top:4px;gap:4px;">
+                <button class="btn btn-outline btn-sm" onclick="viewJobProfile('${esc(j.id)}')">Job Profile &amp; Log</button>
+                <a class="btn btn-outline btn-sm" style="text-decoration:none;" href="/api/jobs/${encodeURIComponent(j.id)}/receipt/html?auth=${encodeURIComponent(state.token)}" target="_blank">Receipt ↗</a>
+              </div>
             </td>
             <td>${esc(j.customer_name || j.customer_id || "—")}</td>
             <td>${statusBadge(j.status)}</td>
@@ -2084,7 +2097,7 @@
         const j = d.job;
         const fileLink = (p) => p ? `/api/files/${encodeURI(p)}?auth=${encodeURIComponent(state.token)}` : "";
         $("jmTitle").textContent = `${j.service_label || j.service} — ${money(j.price)}`;
-        $("jmSub").textContent = `${j.address} · Status: ${j.status} · ID: ${j.id}`;
+        $("jmSub").innerHTML = `${esc(j.address)} · Status: ${esc(j.status)} · ID: ${esc(j.id)} &nbsp;<a class="btn btn-primary btn-sm" style="text-decoration:none;padding:3px 10px;font-size:11px;" href="/api/jobs/${encodeURIComponent(j.id)}/receipt/html?auth=${encodeURIComponent(state.token)}" target="_blank">Open Official Receipt ↗</a>`;
         const issuesHtml = (d.issues || []).length === 0
           ? `<div class="empty" style="padding:14px;">No issues logged on this job.</div>`
           : (d.issues || []).map((iss) => `

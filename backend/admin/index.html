@@ -2505,8 +2505,12 @@
     });
 
     // Full Profile Inspector
-    $("pmCloseBtn").addEventListener("click", () => $("profileModal").classList.remove("open"));
-    $("profileModal").addEventListener("click", (e) => { if (e.target === $("profileModal")) $("profileModal").classList.remove("open"); });
+    const closeProfileModalAdmin = () => {
+      $("profileModal").classList.remove("open");
+      if (window.location.hash) window.history.replaceState({}, "", window.location.pathname);
+    };
+    $("pmCloseBtn").addEventListener("click", closeProfileModalAdmin);
+    $("profileModal").addEventListener("click", (e) => { if (e.target === $("profileModal")) closeProfileModalAdmin(); });
 
     window.viewProfile = async (userId) => {
       $("profileModal").classList.add("open");
@@ -2516,6 +2520,12 @@
       try {
         const d = await apiFetch(`/api/owner/users/${encodeURIComponent(userId)}/profile`);
         const u = d.user;
+        const hashUuid = u.role === "contractor" && u.contractor_uuid
+          ? `#contractor/${encodeURIComponent(u.contractor_uuid)}`
+          : u.client_uuid
+            ? `#client/${encodeURIComponent(u.client_uuid)}`
+            : `#user/${encodeURIComponent(u.user_id)}`;
+        window.history.replaceState({}, "", window.location.pathname + hashUuid);
         const s = d.summary;
         const v = u.vetting || {};
         const leg = v.legal_attestations || {};

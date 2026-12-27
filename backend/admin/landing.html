@@ -1813,7 +1813,19 @@
         $("cardStatusBanner").style.display = "none";
         $("bookSubmitBtn").textContent = "Sign Up & Book This Job";
         $("heroSignUpBtn").style.display = "inline-flex";
+        if (window.location.pathname.startsWith("/client/") || window.location.pathname.startsWith("/contractor/")) {
+          window.history.replaceState({}, "", "/");
+        }
         return;
+      }
+      // Reflect the signed-in client or contractor UUID directly in the browser URL
+      const targetPath = u.role === "contractor" && u.contractor_uuid
+        ? `/contractor/${encodeURIComponent(u.contractor_uuid)}`
+        : u.client_uuid
+          ? `/client/${encodeURIComponent(u.client_uuid)}`
+          : "/";
+      if (targetPath !== "/" && window.location.pathname !== targetPath) {
+        window.history.replaceState({}, "", targetPath + window.location.hash);
       }
       $("navAuthGuest").style.display = "none";
       $("navAuthUser").style.display = "flex";
@@ -2119,6 +2131,15 @@
 
     window.switchProfileTab = (tab) => {
       profileTab = tab;
+      if (profileData?.account) {
+        const a = profileData.account;
+        const p = profileData.contractor_profile || {};
+        if (tab === "contractor" && (p.contractor_uuid || a.contractor_uuid)) {
+          window.history.replaceState({}, "", `/contractor/${encodeURIComponent(p.contractor_uuid || a.contractor_uuid)}`);
+        } else if (tab === "client" && a.client_uuid) {
+          window.history.replaceState({}, "", `/client/${encodeURIComponent(a.client_uuid)}`);
+        }
+      }
       renderProfileModal();
     };
 

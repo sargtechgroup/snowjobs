@@ -5605,7 +5605,9 @@ def _render_portal_html(portal_mode: str) -> HTMLResponse:
 
 
 @app.get("/", include_in_schema=False)
-async def public_landing():
+@app.get("/client/{client_uuid}", include_in_schema=False)
+@app.get("/contractor/{contractor_uuid}", include_in_schema=False)
+async def public_landing(client_uuid: Optional[str] = None, contractor_uuid: Optional[str] = None):
     if LANDING_HTML.exists():
         return FileResponse(LANDING_HTML)
     return HTMLResponse("<h1>GroundWorkr</h1>")

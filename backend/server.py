@@ -4476,12 +4476,15 @@ async def contractor_apply(
     user=Depends(current_user),
 ):
     require_role(user, "contractor")
-    if user.get("vetting_status") in ("pending", "approved"):
+    prev_vet = dict(user.get("vetting") or {})
+    prev_checks = dict(prev_vet.get("review_checks") or {})
+    has_flagged_checks = any(isinstance(v, dict) and v.get("needs_info") for v in prev_checks.values())
+    if user.get("vetting_status") == "approved":
+        raise HTTPException(400, "Your contractor application is already approved")
+    if user.get("vetting_status") == "pending" and not has_flagged_checks:
         raise HTTPException(400, "You have already applied")
     if not (confirm_age_work and confirm_independent and confirm_insurance and confirm_privacy_nosub):
         raise HTTPException(400, "You must accept all contractor legal requirements to apply")
-    prev_vet = dict(user.get("vetting") or {})
-    prev_checks = dict(prev_vet.get("review_checks") or {})
     id_flagged = bool((prev_checks.get("id_photo") or {}).get("needs_info"))
     if id_photo_b64.strip():
         raw_bytes, ext, ctype = _decode_b64_image(id_photo_b64, id_photo_mime)

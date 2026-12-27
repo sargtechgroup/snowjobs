@@ -33,16 +33,44 @@ export function VettingForm() {
   const [confirmPrivacyNosub, setConfirmPrivacyNosub] = useState(false);
   const [saving, setSaving] = useState(false);
   const [checking, setChecking] = useState(false);
+  const [editingFlagged, setEditingFlagged] = useState(false);
+
+  const RULE_LABELS: Record<string, string> = {
+    id_photo: "Government Photo ID",
+    coi_photo: "Certificate of Insurance (COI)",
+    phone_experience: "Contact Phone & Experience",
+    equipment: "Declared Equipment & Truck",
+    legal_age_work: "Legal Rule 1: 18+ & Eligible to Work",
+    legal_independent: "Legal Rule 2: CRA Independent Contractor",
+    legal_insurance: "Legal Rule 3: Liability & WCB/WSIB",
+    legal_privacy_nosub: "Legal Rule 4: PIPEDA Privacy & No Subcontracting",
+  };
+
+  const reviewChecks = ((user as any)?.vetting_review_checks || {}) as Record<
+    string,
+    { checked?: boolean; needs_info?: boolean; comment?: string; checked_at?: string }
+  >;
+  const flaggedFromChecks = Object.entries(reviewChecks)
+    .filter(([, v]) => Boolean(v?.needs_info))
+    .map(([k, v]) => ({
+      key: k,
+      label: RULE_LABELS[k] || k,
+      comment: v?.comment || "Please update or re-upload clear, accurate information for this item.",
+      at: v?.checked_at,
+    }));
+  const verifiedCount = Object.values(reviewChecks).filter((v) => Boolean(v?.checked)).length;
 
   const checkStatus = async () => {
     setChecking(true);
     try {
       const latest = await api<User>("/auth/me");
       setUser(latest);
+      const rc = ((latest as any)?.vetting_review_checks || {}) as Record<string, { needs_info?: boolean }>;
+      const hasFlags = Object.values(rc).some((v) => Boolean(v?.needs_info));
       if (latest.vetting_status === "approved") {
         toast("You're approved! Loading open gigs…", "success");
-      } else if ((latest as any).vetting_status === "needs_info") {
-        toast("More information requested — please update the flagged items.", "error");
+      } else if ((latest as any).vetting_status === "needs_info" || hasFlags) {
+        toast("Flagged issues found — please review and update the highlighted items.", "error");
       } else if (latest.vetting_status === "rejected") {
         toast("Application needs updates — please check the reason.", "error");
       } else {
@@ -55,15 +83,43 @@ export function VettingForm() {
     }
   };
 
-  if (user?.vetting_status === "pending") {
+  if (user?.vetting_status === "pending" && !editingFlagged) {
     return (
-      <EmptyState
-        testID="vetting-pending"
-        icon="shield-checkmark-outline"
-        title="Application under review"
-        body="We check every contractor before they can take jobs. You'll see open gigs here as soon as you're approved."
-        action={<Button testID="vetting-refresh-button" title={checking ? "Checking…" : "Check status"} variant="ghost" loading={checking} onPress={checkStatus} />}
-      />
+      <KeyboardAwareScrollView bottomOffset={24} contentContainerStyle={{ padding: space.lg, gap: space.md, flexGrow: 1, justifyContent: "center" }} testID="vetting-pending">
+        <EmptyState
+          icon={flaggedFromChecks.length ? "alert-circle-outline" : "shield-checkmark-outline"}
+          title={flaggedFromChecks.length ? "Action needed on your application" : "Application under review"}
+          body={
+            flaggedFromChecks.length
+              ? "An admin flagged one or more items below while reviewing your application. Fix or re-upload them so we can approve your account."
+              : verifiedCount > 0
+                ? `Review in progress (${verifiedCount}/8 checks verified). You'll see open gigs here as soon as you're approved.`
+                : "We check every contractor before they can take jobs. You'll see open gigs here as soon as you're approved."
+          }
+          action={
+            <View style={{ gap: space.sm, width: "100%", alignItems: "center" }}>
+              {flaggedFromChecks.length ? (
+                <Button testID="vetting-fix-flagged-button" title="Fix & Re-Upload Flagged Items" onPress={() => setEditingFlagged(true)} />
+              ) : null}
+              <Button testID="vetting-refresh-button" title={checking ? "Checking…" : "Check status"} variant="ghost" loading={checking} onPress={checkStatus} />
+            </View>
+          }
+        />
+        {flaggedFromChecks.length > 0 ? (
+          <View style={[styles.rejectCard, { borderColor: "#D97706", backgroundColor: "#FFFBEB" }]} testID="vetting-flagged-issues">
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Ionicons name="warning" size={18} color="#B45309" />
+              <Text style={[styles.legalTitle, { color: "#92400E" }]}>Flagged Issues ({flaggedFromChecks.length})</Text>
+            </View>
+            {flaggedFromChecks.map((f) => (
+              <View key={f.key} style={{ paddingTop: 6, borderTopWidth: 1, borderTopColor: "rgba(180,83,9,0.15)" }}>
+                <Text style={[styles.checkText, { fontFamily: font.bold, color: "#92400E" }]}>• {f.label}</Text>
+                <Text style={[styles.checkText, { color: "#78350F", paddingLeft: 12 }]}>{f.comment}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+      </KeyboardAwareScrollView>
     );
   }
 
@@ -76,21 +132,14 @@ export function VettingForm() {
     | { items?: string[]; item_comments?: Record<string, string>; comment?: string; requested_at?: string }
     | null
     | undefined;
-  const isNeedsInfo = (user as any)?.vetting_status === "needs_info";
-  const flaggedItems = infoReq?.items || [];
+  const isNeedsInfo = (user as any)?.vetting_status === "needs_info" || flaggedFromChecks.length > 0;
+  const flaggedItems = Array.from(new Set([...(infoReq?.items || []), ...flaggedFromChecks.map((f) => f.key)]));
+  const flaggedComments: Record<string, string> = {
+    ...Object.fromEntries(flaggedFromChecks.map((f) => [f.key, f.comment])),
+    ...(infoReq?.item_comments || {}),
+  };
   const hasExistingId = Boolean((user as any)?.vetting_has_id_photo);
   const idMustReupload = !hasExistingId || flaggedItems.includes("id_photo");
-
-  const RULE_LABELS: Record<string, string> = {
-    id_photo: "Government Photo ID",
-    coi_photo: "Certificate of Insurance (COI)",
-    phone_experience: "Contact Phone & Experience",
-    equipment: "Declared Equipment & Truck",
-    legal_age_work: "Legal Rule 1: 18+ & Eligible to Work",
-    legal_independent: "Legal Rule 2: CRA Independent Contractor",
-    legal_insurance: "Legal Rule 3: Liability & WCB/WSIB",
-    legal_privacy_nosub: "Legal Rule 4: PIPEDA Privacy & No Subcontracting",
-  };
 
   const submit = async () => {
     if (phone.trim().length < 7) return toast("Add your phone number", "error");
@@ -132,6 +181,7 @@ export function VettingForm() {
         headers: authHeaders(),
       });
       setUser(await handle<User>(res));
+      setEditingFlagged(false);
       toast(isNeedsInfo ? "Updated application sent for review!" : "Application sent", "success");
     } catch (e: any) {
       toast(e.message, "error");
@@ -180,20 +230,20 @@ export function VettingForm() {
             : "Every contractor is vetted before accepting gigs. Submit your details, photo ID, and legal confirmations below."}
       </Text>
 
-      {isNeedsInfo && infoReq ? (
+      {isNeedsInfo && (infoReq || flaggedItems.length > 0) ? (
         <View style={[styles.rejectCard, { borderColor: "#D97706", backgroundColor: "#FFFBEB" }]} testID="vetting-info-request">
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Ionicons name="information-circle" size={18} color="#B45309" />
-            <Text style={[styles.legalTitle, { color: "#92400E" }]}>Action Required — Items to Update</Text>
+            <Text style={[styles.legalTitle, { color: "#92400E" }]}>Action Required — Flagged Items to Update</Text>
           </View>
-          {infoReq.comment ? <Text style={[styles.checkText, { fontFamily: font.semibold, color: "#78350F" }]}>{infoReq.comment}</Text> : null}
+          {infoReq?.comment ? <Text style={[styles.checkText, { fontFamily: font.semibold, color: "#78350F" }]}>{infoReq.comment}</Text> : null}
           {flaggedItems.map((key) => (
             <View key={key} style={{ paddingTop: 4 }}>
               <Text style={[styles.checkText, { fontFamily: font.bold, color: "#92400E" }]}>
                 • {RULE_LABELS[key] || key}
               </Text>
-              {infoReq.item_comments?.[key] ? (
-                <Text style={[styles.checkText, { color: "#78350F", paddingLeft: 12 }]}>{infoReq.item_comments[key]}</Text>
+              {flaggedComments[key] ? (
+                <Text style={[styles.checkText, { color: "#78350F", paddingLeft: 12 }]}>{flaggedComments[key]}</Text>
               ) : null}
             </View>
           ))}

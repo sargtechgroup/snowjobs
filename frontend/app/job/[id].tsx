@@ -436,16 +436,18 @@ export default function JobDetail() {
               </View>
             </>
           ) : (
-            <View style={styles.line}>
-              <Text style={styles.title}>Your payout{job.tip_amount ? ` (includes ${money(job.tip_amount)} tip)` : ""}</Text>
-              <Text style={[styles.total, { color: colors.brandPrimary }]} testID="job-payout">{money(job.contractor_share)}</Text>
+            <View style={[styles.line, { alignItems: "center", gap: space.sm }]}>
+              <Text style={[styles.title, { flex: 1, flexShrink: 1 }]}>Your payout{job.tip_amount ? ` (includes ${money(job.tip_amount)} tip)` : ""}</Text>
+              <Text style={[styles.total, { color: colors.brandPrimary, flexShrink: 0 }]} testID="job-payout">{money(job.contractor_share)}</Text>
             </View>
           )}
-          <Text style={styles.body} testID="job-payment-note">
-            {charged
-              ? isCustomer ? "Your card was charged when the contractor accepted." : "The client has already paid for this job."
-              : isCustomer ? "Your card is charged when a contractor accepts." : "The client's card is charged the moment you accept."}
-          </Text>
+          {isCustomer ? (
+            <Text style={styles.body} testID="job-payment-note">
+              {charged
+                ? "Your card was charged when the contractor accepted."
+                : "Your card is charged when a contractor accepts."}
+            </Text>
+          ) : null}
         </View>
 
         {job.proposed_price !== null ? (

@@ -1,3 +1,4 @@
+import Constants from "expo-constants";
 import * as Linking from "expo-linking";
 import * as WebBrowser from "expo-web-browser";
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
@@ -184,7 +185,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const signIn = async (role: Role) => {
     setError(null);
     await storage.setItem("pending_role", role);
-    const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("auth-callback");
+    const hostUri =
+      Constants.expoConfig?.hostUri ||
+      (Constants as any).manifest2?.extra?.expoClient?.hostUri ||
+      (Constants as any).manifest?.debuggerHost;
+    const isExpoGo =
+      (Constants as any).executionEnvironment === "storeClient" ||
+      Constants.appOwnership === "expo" ||
+      Boolean(__DEV__ && hostUri);
+    let redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("auth-callback");
+    if (Platform.OS !== "web" && isExpoGo && hostUri && !redirectUrl.startsWith("exp://") && !redirectUrl.startsWith("exps://")) {
+      redirectUrl = `exp://${hostUri}/--/auth-callback`;
+    }
     const pollId = Platform.OS === "web" ? "" : `m_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
     const authUrl = `${BACKEND}/api/auth/google/start?return_uri=${encodeURIComponent(redirectUrl)}${pollId ? `&poll_id=${encodeURIComponent(pollId)}` : ""}`;
     if (Platform.OS === "web") {

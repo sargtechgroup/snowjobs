@@ -384,6 +384,68 @@
       margin-bottom: 12px;
     }
     .card-banner.ok { background: var(--success-bg); color: var(--success); }
+    .pay-choice-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .pay-choice-btn {
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1.5px solid var(--border);
+      background: #FAFBF9;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+    .pay-choice-btn:hover { border-color: #B4C7B6; }
+    .pay-choice-btn.active {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+      box-shadow: 0 2px 10px rgba(47, 82, 51, 0.10);
+    }
+    .pay-choice-title { font-size: 13px; font-weight: 800; color: var(--brand-dark); display: block; }
+    .pay-choice-sub { font-size: 11px; color: var(--muted); display: block; margin-top: 2px; }
+    .credit-packs-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+      margin: 14px 0;
+    }
+    .credit-pack {
+      position: relative;
+      text-align: left;
+      padding: 14px;
+      border-radius: 14px;
+      border: 1.5px solid var(--border);
+      background: #FAFBF9;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.15s ease;
+    }
+    .credit-pack:hover { border-color: var(--brand); transform: translateY(-1px); }
+    .credit-pack.active {
+      border-color: var(--brand);
+      background: var(--brand-soft);
+      box-shadow: 0 6px 18px rgba(47, 82, 51, 0.14);
+    }
+    .credit-pack-badge {
+      position: absolute;
+      top: -9px;
+      right: 10px;
+      background: var(--brand);
+      color: #fff;
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 8px;
+      border-radius: 999px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .credit-pack-num { font-size: 20px; font-weight: 800; color: var(--brand-dark); }
+    .credit-pack-price { font-size: 12px; color: var(--muted); font-weight: 600; margin-top: 2px; }
 
     /* Sections */
     .section {
@@ -795,6 +857,17 @@
 
           <!-- Booking Details (Always visible so clients can fill & book immediately) -->
           <div class="booking-extra">
+            <div class="form-label" style="margin-bottom:6px;"><span>Payment Method</span><span>1 Credit = $1.00 &middot; Never Expire</span></div>
+            <div class="pay-choice-grid">
+              <button type="button" id="payOptCard" class="pay-choice-btn active" onclick="selectPayMethod('card')">
+                <span class="pay-choice-title">Pay Exact Amount</span>
+                <span class="pay-choice-sub">Card / Stripe (variable total)</span>
+              </button>
+              <button type="button" id="payOptCredits" class="pay-choice-btn" onclick="selectPayMethod('credits')">
+                <span class="pay-choice-title">Pay with Credits</span>
+                <span id="payCreditsSub" class="pay-choice-sub">RevenueCat &middot; Never expire</span>
+              </button>
+            </div>
             <div id="cardStatusBanner" class="card-banner" style="display:none;"></div>
 
             <div class="form-group addr-wrap">
@@ -822,7 +895,7 @@
             </button>
             <div id="bookingMsg" class="msg-box"></div>
             <p style="font-size:11.5px;color:var(--muted);margin-top:10px;text-align:center;">
-              Powered by RevenueCat Booking Credits. 100% released if unaccepted or cancelled within 30 mins of acceptance.
+              Pay exact total by Card or use GroundWorkr Credits ($1/credit, never expire). 100% released if unaccepted or cancelled within 30 mins.
             </p>
           </div>
         </div>
@@ -1096,6 +1169,75 @@
     </div>
   </footer>
 
+  <!-- Modern Add Credits Modal (1 Credit = $1.00 · Never Expire) -->
+  <div id="creditsModal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:480px;">
+      <button class="modal-close" onclick="closeCreditsModal()" aria-label="Close">&times;</button>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-right:34px;">
+        <div class="brand" style="font-size:17px;">
+          <img src="/logo.png" alt="GroundWorkr" style="width:32px;height:32px;border-radius:9px;" />
+          <span>Add GroundWorkr Credits</span>
+        </div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">
+        <span class="badge badge-completed">1 Credit = $1.00 USD</span>
+        <span class="badge badge-open">Credits Never Expire</span>
+        <span class="badge" style="background:var(--brand-soft);color:var(--brand-dark);">Powered by RevenueCat</span>
+      </div>
+
+      <div style="background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:12px 14px;margin-top:14px;display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;">Current Balance</div>
+          <div id="cmCurrentBal" style="font-size:20px;font-weight:800;color:var(--brand);">0.00 Credits ($0.00)</div>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="syncRevenueCatWallet()">Sync Purchases</button>
+      </div>
+
+      <div class="credit-packs-grid">
+        <button type="button" class="credit-pack" data-pack="25" onclick="pickCreditPack(25)">
+          <div class="credit-pack-num">25 Credits</div>
+          <div class="credit-pack-price">$25.00 USD &middot; Never expires</div>
+        </button>
+        <button type="button" class="credit-pack" data-pack="50" onclick="pickCreditPack(50)">
+          <div class="credit-pack-num">50 Credits</div>
+          <div class="credit-pack-price">$50.00 USD &middot; Never expires</div>
+        </button>
+        <button type="button" class="credit-pack active" data-pack="100" onclick="pickCreditPack(100)">
+          <span class="credit-pack-badge">Popular</span>
+          <div class="credit-pack-num">100 Credits</div>
+          <div class="credit-pack-price">$100.00 USD &middot; Never expires</div>
+        </button>
+        <button type="button" class="credit-pack" data-pack="250" onclick="pickCreditPack(250)">
+          <div class="credit-pack-num">250 Credits</div>
+          <div class="credit-pack-price">$250.00 USD &middot; Never expires</div>
+        </button>
+      </div>
+
+      <div class="form-group" style="margin-bottom:12px;">
+        <label class="form-label" for="customCreditsInput"><span>Or Enter Custom Credits</span><span>Min 10 Credits ($10)</span></label>
+        <input id="customCreditsInput" type="number" min="10" max="2000" step="1" value="100" oninput="onCustomCreditsInput()" />
+      </div>
+
+      <div style="background:#F4F8F4;border:1px solid var(--brand-tint);border-radius:12px;padding:12px 14px;margin-bottom:14px;font-size:13px;">
+        <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+          <span style="color:var(--muted);">Credits Added</span>
+          <strong id="cmSummaryCredits">100 Credits</strong>
+        </div>
+        <div style="display:flex;justify-content:space-between;">
+          <span style="color:var(--muted);">Total Due Today</span>
+          <strong id="cmSummaryTotal" style="color:var(--brand);font-size:15px;">$100.00 USD</strong>
+        </div>
+      </div>
+
+      <button id="cmSubmitBtn" type="button" class="btn btn-primary btn-lg btn-block" onclick="confirmAddCredits()">
+        Add 100 Credits ($100.00)
+      </button>
+      <p style="font-size:11.5px;color:var(--muted);text-align:center;margin-top:10px;">
+        Want to pay the exact variable job amount without buying credits? Close this window and select <strong>Pay Exact Amount (Card)</strong>.
+      </p>
+    </div>
+  </div>
+
   <!-- My Profile Modal (Client & Contractor Self-Service) -->
   <div id="profileModal" class="modal-backdrop">
     <div class="modal-card" style="max-width:560px;">
@@ -1199,7 +1341,9 @@
     let appState = {
       token: localStorage.getItem(CLIENT_TOKEN_KEY) || "",
       user: null,
-      wallet: { balance: 0, held: 0, provider: "revenuecat" },
+      wallet: { balance: 0, held: 0, provider: "hybrid" },
+      payMethod: "card",
+      selectedCreditAmount: 100,
       pricing: null,
       selectedConditions: new Set(),
       lastEstimate: null,
@@ -1388,6 +1532,14 @@
       try {
         const me = await api("/api/auth/me");
         appState.user = me;
+        if (cardFlag === "saved") {
+          try {
+            const refreshed = await api("/api/payments/card-refresh", { method: "POST" });
+            if (refreshed.card) appState.user.card = refreshed.card;
+            appState.payMethod = "card";
+            toast("Payment card saved! You can now pay exact variable job totals.");
+          } catch {}
+        }
         await loadWallet();
         syncAuthUI();
         refreshEstimate();
@@ -1407,12 +1559,54 @@
       }
     }
 
-    window.openCreditsTopup = async () => {
+    window.selectPayMethod = (method) => {
+      appState.payMethod = method === "credits" ? "credits" : "card";
+      $("payOptCard").classList.toggle("active", appState.payMethod === "card");
+      $("payOptCredits").classList.toggle("active", appState.payMethod === "credits");
+      syncAuthUI();
+    };
+
+    window.openCreditsTopup = () => {
       if (!appState.user) { openAuthModal("register"); return; }
-      const raw = prompt("Add RevenueCat Booking Credits (USD amount, e.g. 50, 100, 250):", "100");
-      if (!raw) return;
-      const amt = parseFloat(raw);
-      if (!amt || amt < 10) return toast("Minimum credit pack is $10", true);
+      const bal = Number(appState.wallet?.balance || 0);
+      $("cmCurrentBal").textContent = `${bal.toFixed(2)} Credits (${money(bal)})`;
+      pickCreditPack(appState.selectedCreditAmount || 100);
+      $("creditsModal").classList.add("open");
+    };
+
+    window.closeCreditsModal = () => {
+      $("creditsModal").classList.remove("open");
+    };
+
+    window.pickCreditPack = (amt) => {
+      appState.selectedCreditAmount = amt;
+      $("customCreditsInput").value = amt;
+      document.querySelectorAll(".credit-pack").forEach((el) => {
+        el.classList.toggle("active", Number(el.dataset.pack) === amt);
+      });
+      updateCreditsSummary(amt);
+    };
+
+    window.onCustomCreditsInput = () => {
+      const val = Math.max(10, Math.min(2000, parseFloat($("customCreditsInput").value) || 10));
+      appState.selectedCreditAmount = val;
+      document.querySelectorAll(".credit-pack").forEach((el) => {
+        el.classList.toggle("active", Number(el.dataset.pack) === val);
+      });
+      updateCreditsSummary(val);
+    };
+
+    function updateCreditsSummary(amt) {
+      $("cmSummaryCredits").textContent = `${amt} Credits (Never Expire)`;
+      $("cmSummaryTotal").textContent = `${money(amt)} USD`;
+      $("cmSubmitBtn").textContent = `Add ${amt} Credits (${money(amt)})`;
+    }
+
+    window.confirmAddCredits = async () => {
+      const amt = Math.max(10, Math.min(2000, parseFloat($("customCreditsInput").value) || appState.selectedCreditAmount || 100));
+      const btn = $("cmSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = "Processing...";
       try {
         const res = await api("/api/wallet/topup", { method: "POST", body: JSON.stringify({ amount: amt }) });
         if (res.url) {
@@ -1420,10 +1614,15 @@
           return;
         }
         await loadWallet();
+        appState.payMethod = "credits";
         syncAuthUI();
-        toast(`Added ${money(amt)} in RevenueCat Booking Credits!`);
+        closeCreditsModal();
+        toast(`Added ${amt} Credits (${money(amt)}) — Credits never expire!`);
       } catch (err) {
         toast(err.message, true);
+      } finally {
+        btn.disabled = false;
+        updateCreditsSummary(amt);
       }
     };
 
@@ -1433,7 +1632,9 @@
         const res = await api("/api/wallet/revenuecat/sync", { method: "POST" });
         appState.wallet = res;
         syncAuthUI();
-        toast(res.newly_credited > 0 ? `Synced +${money(res.newly_credited)} from RevenueCat!` : "RevenueCat wallet synced.");
+        const bal = Number(res.balance || 0);
+        if ($("cmCurrentBal")) $("cmCurrentBal").textContent = `${bal.toFixed(2)} Credits (${money(bal)})`;
+        toast(res.newly_credited > 0 ? `Synced +${res.newly_credited} Credits from RevenueCat!` : "RevenueCat credits synced.");
       } catch (err) {
         toast(err.message, true);
       }
@@ -1441,6 +1642,8 @@
 
     function syncAuthUI() {
       const u = appState.user;
+      $("payOptCard").classList.toggle("active", appState.payMethod === "card");
+      $("payOptCredits").classList.toggle("active", appState.payMethod === "credits");
       if (!u) {
         $("navAuthGuest").style.display = "flex";
         $("navAuthUser").style.display = "none";
@@ -1457,19 +1660,31 @@
       $("my-bookings").classList.add("open");
       const bal = Number(appState.wallet?.balance || 0);
       const held = Number(appState.wallet?.held || 0);
-      $("clientMetaSub").textContent = `${u.email || ""} · RevenueCat Credits: ${money(bal)} ${held > 0 ? `(Held: ${money(held)})` : ""}`;
+      $("payCreditsSub").textContent = `${bal.toFixed(2)} Credits · Never expire`;
+      $("clientMetaSub").textContent = `${u.email || ""} · ${bal.toFixed(2)} Credits (${money(bal)}, never expire)${held > 0 ? ` · Held: ${money(held)}` : ""}`;
 
       const estTotal = Number(appState.lastEstimate?.total || 0);
-      const enough = bal >= estTotal && bal > 0;
-      $("cardStatusBanner").className = enough ? "card-banner ok" : "card-banner";
-      $("cardStatusBanner").innerHTML = `
-        <span>RevenueCat Credits: <strong>${money(bal)}</strong>${held > 0 ? ` (${money(held)} held)` : ""}</span>
-        <span style="display:flex;gap:6px;">
-          <button type="button" class="btn btn-primary btn-sm" onclick="openCreditsTopup()">+ Add Credits</button>
-          <button type="button" class="btn btn-outline btn-sm" onclick="syncRevenueCatWallet()">Sync</button>
-        </span>`;
-      $("cardStatusBanner").style.display = "flex";
-      $("bookSubmitBtn").textContent = enough ? "Confirm & Book with RevenueCat Credits" : "Add RevenueCat Credits & Book";
+      if (appState.payMethod === "credits") {
+        const enough = bal >= estTotal && bal > 0;
+        $("cardStatusBanner").className = enough ? "card-banner ok" : "card-banner";
+        $("cardStatusBanner").innerHTML = `
+          <span>Credits: <strong>${bal.toFixed(2)} (${money(bal)})</strong>${held > 0 ? ` · ${money(held)} held` : ""}</span>
+          <button type="button" class="btn btn-primary btn-sm" onclick="openCreditsTopup()">+ Add Credits</button>`;
+        $("cardStatusBanner").style.display = "flex";
+        $("bookSubmitBtn").textContent = enough
+          ? `Book Now (${estTotal > 0 ? estTotal.toFixed(2) + " Credits" : "Credits"})`
+          : "Add Credits to Book";
+      } else {
+        const hasCard = !!(u.card && u.card.last4);
+        $("cardStatusBanner").className = hasCard ? "card-banner ok" : "card-banner";
+        $("cardStatusBanner").innerHTML = hasCard
+          ? `<span>Card on file: <strong>${(u.card.brand || "Card").toUpperCase()} •••• ${esc(u.card.last4)}</strong></span><button type="button" class="btn btn-outline btn-sm" onclick="startCardSetup()">Change</button>`
+          : `<span>Add a payment card to pay the exact variable job total.</span><button type="button" class="btn btn-primary btn-sm" onclick="startCardSetup()">Add Card</button>`;
+        $("cardStatusBanner").style.display = "flex";
+        $("bookSubmitBtn").textContent = hasCard
+          ? `Confirm & Pay Exact Amount (${estTotal > 0 ? money(estTotal) : "Card"})`
+          : "Add Payment Card & Book";
+      }
     }
 
     window.signOutClient = async () => {
@@ -1519,9 +1734,16 @@
         }
       }
       const estTotal = Number(appState.lastEstimate?.total || 0);
-      if (Number(appState.wallet?.balance || 0) < estTotal) {
-        await openCreditsTopup();
-        return;
+      if (appState.payMethod === "credits") {
+        if (Number(appState.wallet?.balance || 0) < estTotal) {
+          openCreditsTopup();
+          return;
+        }
+      } else {
+        if (!appState.user.card || !appState.user.card.last4) {
+          await startCardSetup();
+          return;
+        }
       }
       const address = $("bookAddress").value.trim();
       if (address.length < 5) {
@@ -1545,6 +1767,7 @@
             lng: appState.selectedAddressCoords?.lng ?? null,
             scheduled_for: $("bookSchedule").value.trim(),
             notes: $("bookNotes").value.trim(),
+            payment_method: appState.payMethod,
           }),
         });
         msg.className = "msg-box ok";
@@ -1683,9 +1906,9 @@
         $("profileBody").innerHTML = `
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px;">
             <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:12px;">
-              <div style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;">Credits</div>
-              <div style="font-size:20px;font-weight:800;color:var(--brand);">${money(c.wallet?.balance || 0)}</div>
-              <div style="font-size:11px;color:var(--muted);">Held: ${money(c.wallet?.held || 0)}</div>
+              <div style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;">Credits ($1/ea)</div>
+              <div style="font-size:20px;font-weight:800;color:var(--brand);">${Number(c.wallet?.balance || 0).toFixed(2)}</div>
+              <div style="font-size:11px;color:var(--muted);">Never expire · Held: ${money(c.wallet?.held || 0)}</div>
             </div>
             <div style="background:var(--bg);border:1px solid var(--border);border-radius:12px;padding:12px;">
               <div style="font-size:11px;color:var(--muted);font-weight:700;text-transform:uppercase;">Bookings</div>

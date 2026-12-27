@@ -1095,13 +1095,19 @@ async def get_wallet(user=Depends(current_user)):
     u = await db.users.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
     bal_c = int(u.get("rc_wallet_cents") or 0)
     held_c = int(u.get("rc_held_cents") or 0)
+    bal = round2(bal_c / 100)
+    held = round2(held_c / 100)
     return {
-        "provider": "revenuecat" if _use_revenuecat_bookings() else "stripe",
+        "provider": "hybrid",
+        "credits": bal,
+        "credit_rate_usd": 1.0,
+        "credits_never_expire": True,
         "balance_cents": bal_c,
-        "balance": round2(bal_c / 100),
+        "balance": bal,
         "held_cents": held_c,
-        "held": round2(held_c / 100),
+        "held": held,
         "revenuecat_configured": bool((os.environ.get("REVENUECAT_SECRET_KEY") or "").strip()),
+        "stripe_configured": _has_real_stripe_key(),
         "web_billing_url": (os.environ.get("REVENUECAT_WEB_BILLING_URL") or "").strip() or None,
     }
 
@@ -1513,9 +1519,9 @@ async def stripe_customer(user: dict) -> str:
     return c.id
 
 
-async def card_for(user: dict) -> tuple[str, str]:
-    """Customer + saved payment method. In RevenueCat booking mode, uses RevenueCat Booking Wallet."""
-    if _use_revenuecat_bookings():
+async def card_for(user: dict, method: str = "card") -> tuple[str, str]:
+    """Customer + saved payment method. Supports both GroundWorkr Credits (RevenueCat) and Direct Card (Stripe)."""
+    if method == "credits":
         return f"rc_user_{user['user_id']}", "pm_revenuecat_wallet"
     if user.get("payment_method_id"):
         return user.get("stripe_customer_id") or f"cus_sandbox_{user['user_id'][:12]}", user["payment_method_id"]
@@ -1535,17 +1541,18 @@ async def card_for(user: dict) -> tuple[str, str]:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": {
             "payment_method_id": pm.id, "card": {"brand": "visa", "last4": "4242"}}})
         return cust, pm.id
-    raise HTTPException(402, "Add a payment method first")
+    raise HTTPException(402, "Add a payment card first or choose Pay with Credits")
 
 
-async def hold_card(job: dict, amount_cents: int) -> Optional[str]:
-    """Place a pre-authorization hold on RevenueCat Booking Credits (or Stripe card)."""
+async def hold_card(job: dict, amount_cents: int, method: Optional[str] = None) -> Optional[str]:
+    """Place a pre-authorization hold using either GroundWorkr Credits (1 Credit = $1) or Direct Card (Stripe)."""
+    pay_method = method or job.get("payment_method") or "card"
     customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
-    if _use_revenuecat_bookings():
+    if pay_method == "credits":
         bal = int((customer or {}).get("rc_wallet_cents") or 0)
         if bal < amount_cents:
             need = round2((amount_cents - bal) / 100)
-            raise HTTPException(402, f"Insufficient RevenueCat Booking Credits. Please add at least ${need:.2f} in credits.")
+            raise HTTPException(402, f"Insufficient GroundWorkr Credits. Please add at least {need:.2f} Credits (${need:.2f}) or pay by Card.")
         await db.users.update_one(
             {"user_id": job["customer_id"]},
             {"$inc": {"rc_wallet_cents": -amount_cents, "rc_held_cents": amount_cents}},
@@ -1553,10 +1560,10 @@ async def hold_card(job: dict, amount_cents: int) -> Optional[str]:
         pi_id = f"rc_hold_{uuid.uuid4().hex[:16]}"
         await db.payment_transactions.insert_one({
             "session_id": pi_id, "stripe_payment_intent_id": pi_id, "user_id": job["customer_id"], "job_id": job["id"],
-            "amount_cents": amount_cents, "currency": "usd", "kind": "revenuecat_hold", "status": "authorized", "payment_status": "held",
+            "amount_cents": amount_cents, "currency": "usd", "kind": "revenuecat_credits_hold", "status": "authorized", "payment_status": "held",
             "created_at": now(), "updated_at": now()})
         return pi_id
-    cust, pm = await card_for(customer)
+    cust, pm = await card_for(customer, method="card")
     if _sandbox_payments() or str(pm).startswith("pm_sandbox_"):
         pi_id = f"pi_sandbox_hold_{uuid.uuid4().hex[:16]}"
         await db.payment_transactions.insert_one({
@@ -1666,11 +1673,14 @@ async def release_hold(job: dict) -> bool:
 
 async def charge(job: dict, amount_cents: int, what: str) -> str:
     customer = await db.users.find_one({"user_id": job["customer_id"]}, {"_id": 0})
-    if _use_revenuecat_bookings():
+    use_credits = (job.get("payment_method") == "credits") or (
+        not (customer or {}).get("payment_method_id") and int((customer or {}).get("rc_wallet_cents") or 0) >= amount_cents
+    )
+    if use_credits:
         bal = int((customer or {}).get("rc_wallet_cents") or 0)
         if bal < amount_cents:
             need = round2((amount_cents - bal) / 100)
-            raise HTTPException(402, f"Insufficient RevenueCat Booking Credits. Please add at least ${need:.2f}.")
+            raise HTTPException(402, f"Insufficient GroundWorkr Credits. Please add at least {need:.2f} Credits (${need:.2f}).")
         await db.users.update_one({"user_id": job["customer_id"]}, {"$inc": {"rc_wallet_cents": -amount_cents}})
         pi_id = f"rc_chg_{uuid.uuid4().hex[:16]}"
         await db.payment_transactions.insert_one({
@@ -1679,7 +1689,7 @@ async def charge(job: dict, amount_cents: int, what: str) -> str:
             "created_at": now(), "updated_at": now()})
         await db.jobs.update_one({"id": job["id"]}, {"$push": {"payment_intents": {"id": pi_id, "amount_cents": amount_cents}}})
         return pi_id
-    cust, pm = await card_for(customer)
+    cust, pm = await card_for(customer, method="card")
     if _sandbox_payments() or str(pm).startswith("pm_sandbox_"):
         pi_id = f"pi_sandbox_{uuid.uuid4().hex[:16]}"
         await db.payment_transactions.insert_one({
@@ -1817,6 +1827,7 @@ class JobIn(EstimateIn):
     scheduled_for: str = Field("", max_length=60)
     lat: Optional[float] = None
     lng: Optional[float] = None
+    payment_method: Literal["credits", "card"] = "card"
 
 
 @api.get("/address/autocomplete")
@@ -1923,7 +1934,7 @@ def new_job(customer: dict, body: dict, est: dict, services: dict, pos: Optional
 async def create_job(body: JobIn, user=Depends(current_user)):
     require_role(user, "customer")
     can_post(user)
-    await card_for(user)  # a card must be on file: it is charged when a contractor accepts
+    await card_for(user, method=body.payment_method)
     pricing = await get_pricing()
     services = pricing["services"]
     pos = (body.lat, body.lng) if (body.lat is not None and body.lng is not None) else await geocode(body.address)
@@ -1933,13 +1944,14 @@ async def create_job(body: JobIn, user=Depends(current_user)):
         user["id"],
     )
     job = new_job(user, body.model_dump(), est, services, pos)
+    job["payment_method"] = body.payment_method
     if zone:
         job["surge_zone_name"] = zone.get("name")
         job["surge_multiplier"] = zone.get("multiplier")
     elif est.get("surge"):
         job["surge_multiplier"] = est.get("surge")
-    # Place a card authorization hold when submitting the job (captured when a contractor accepts).
-    hold_id = await hold_card(job, cents(job["price"]))
+    # Place pre-authorization hold using chosen payment method (GroundWorkr Credits or Direct Card).
+    hold_id = await hold_card(job, cents(job["price"]), method=body.payment_method)
     job.update({
         "payment_hold_intent_id": hold_id,
         "hold_amount_cents": cents(job["price"]),

@@ -2,7 +2,7 @@ import Ionicons from "@react-native-vector-icons/ionicons";
 import type { ImagePickerAsset } from "expo-image-picker";
 import * as Location from "expo-location";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Linking, Platform, Pressable, RefreshControl, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api, authHeaders, BACKEND, handle, Job, money } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { BeforeAfter } from "@/src/components/BeforeAfter";
+import { JobsMap } from "@/src/components/JobsMap";
 import { PhotoSheet } from "@/src/components/PhotoSheet";
 import { Button, Centered, ServiceIcon, Stars, StatusChip, useToast } from "@/src/components/ui";
 import { font, radius, space } from "@/src/fonts";
@@ -98,6 +99,15 @@ export default function JobDetail() {
     }
   }, [id]);
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  // Auto-refresh live contractor location, ETA, and unread messages every 10s while job is active
+  useEffect(() => {
+    if (!job || !["accepted", "in_progress"].includes(job.status)) return;
+    const t = setInterval(() => {
+      load();
+    }, 10000);
+    return () => clearInterval(t);
+  }, [job?.status, load]);
 
   const run = async (key: string, fn: () => Promise<Job>, ok?: string) => {
     setBusy(key);
@@ -529,9 +539,26 @@ export default function JobDetail() {
               <Text style={styles.body}>
                 {isAssigned
                   ? "Share your live location so the client can see your real-time ETA."
-                  : "Share your live pin so your contractor has exact arrival coordinates & ETA."}
+                  : "Waiting for contractor to share live GPS — refreshes automatically every 10s."}
               </Text>
             )}
+            {(() => {
+              const livePins: { id: string; lat: number; lng: number; label: string }[] = [];
+              const propLoc = (job as any).client_location || (job.lat != null && job.lng != null ? { lat: job.lat, lng: job.lng } : null);
+              if (propLoc && propLoc.lat != null && propLoc.lng != null) {
+                livePins.push({ id: "prop", lat: Number(propLoc.lat), lng: Number(propLoc.lng), label: `Property · ${job.address}` });
+              }
+              const proLoc = (job as any).contractor_location;
+              if (proLoc && proLoc.lat != null && proLoc.lng != null) {
+                livePins.push({
+                  id: "pro",
+                  lat: Number(proLoc.lat),
+                  lng: Number(proLoc.lng),
+                  label: `Contractor · ${job.contractor_name || "Pro"}${job.eta_minutes ? ` (ETA ~${job.eta_minutes} min)` : ""}`,
+                });
+              }
+              return livePins.length > 0 ? <JobsMap pins={livePins} onSelect={() => {}} height={200} /> : null;
+            })()}
             <Button
               testID="share-location-button"
               title={isAssigned ? "Share my live location & ETA" : "Share my location pin"}

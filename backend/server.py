@@ -2151,6 +2151,8 @@ async def paypal_capture_credits(body: PayPalOrderIn, user=Depends(current_user)
 @api.post("/payments/card-setup")
 async def card_setup(body: OriginIn, request: Request, user=Depends(current_user)):
     check_origin(body.origin_url, request)
+    if _has_paypal() and not _has_real_stripe_key():
+        raise HTTPException(400, "PayPal Checkout is active — no saved card needed. Select Pay Exact Amount with PayPal when booking.")
     if _sandbox_payments():
         cust = await stripe_customer(user)
         await db.users.update_one(

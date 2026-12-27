@@ -1836,9 +1836,9 @@
         $("bookSubmitBtn").textContent = enough
           ? `Book Now (${estTotal > 0 ? estTotal.toFixed(2) + " Credits" : "Credits"})`
           : "Add Credits to Book";
-      } else if (appState.wallet?.paypal_configured) {
+      } else if (appState.wallet?.paypal_configured || !appState.wallet?.stripe_configured) {
         $("cardStatusBanner").className = "card-banner ok";
-        $("cardStatusBanner").innerHTML = `<span>PayPal Checkout Ready · Pay exact CAD total with PayPal, Visa, Mastercard, or Debit.</span>`;
+        $("cardStatusBanner").innerHTML = `<span>PayPal Checkout · Pay exact CAD total with PayPal, Visa, Mastercard, or Debit.</span>`;
         $("cardStatusBanner").style.display = "flex";
         $("bookSubmitBtn").textContent = `Pay Exact Amount with PayPal (${estTotal > 0 ? money(estTotal) + " CAD" : "CAD"})`;
       } else {
@@ -1906,7 +1906,7 @@
           openCreditsTopup();
           return;
         }
-      } else if (appState.wallet?.paypal_configured) {
+      } else if (appState.wallet?.paypal_configured || !appState.wallet?.stripe_configured) {
         const address = $("bookAddress").value.trim();
         if (address.length < 5) {
           msg.className = "msg-box err";

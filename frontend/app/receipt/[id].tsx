@@ -5,11 +5,11 @@ import React, { useEffect, useState } from "react";
 import { ActivityIndicator, Platform, ScrollView, Share, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api, BACKEND, getToken } from "@/src/api";
+import { api, BACKEND, getToken, money } from "@/src/api";
 import { BeforeAfter } from "@/src/components/BeforeAfter";
 import { Header } from "@/src/components/Header";
 import { Button, Centered } from "@/src/components/ui";
-import { font, money, radius, space } from "@/src/fonts";
+import { font, radius, space } from "@/src/fonts";
 import { makeStyles, useTheme } from "@/src/theme";
 
 type Receipt = {

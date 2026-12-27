@@ -46,6 +46,17 @@ const CONDITIONS: { key: string; label: string; services: Service[] }[] = [
   { key: "tall_grass", label: "Tall grass", services: ["pet_waste"] },
   { key: "sanitizing", label: "Deodorize / sanitize", services: ["pet_waste"] },
 ];
+const DUMPING_ITEMS: { key: string; label: string; fee: number; services: Service[] }[] = [
+  { key: "mattress", label: "Mattress / Box Spring", fee: 25, services: ["junk"] },
+  { key: "fridge_freezer", label: "Fridge / Freezer / AC (Freon)", fee: 40, services: ["junk"] },
+  { key: "appliance", label: "Large Appliance (Washer/Dryer/Stove)", fee: 20, services: ["junk"] },
+  { key: "electronics", label: "Electronics / TV / Monitor", fee: 15, services: ["junk"] },
+  { key: "tires", label: "Tires (Car / Truck)", fee: 12, services: ["junk"] },
+  { key: "sofa_furniture", label: "Sofa / Couch / Furniture", fee: 20, services: ["junk"] },
+  { key: "paint_hazmat", label: "Paint Cans / Propane / Hazmat", fee: 15, services: ["junk"] },
+  { key: "construction_debris", label: "Drywall / Shingles / Reno Debris (load)", fee: 45, services: ["junk", "yard"] },
+  { key: "green_waste", label: "Yard / Brush / Tree Waste Dumping (load)", fee: 20, services: ["yard", "junk"] },
+];
 const PRESETS = [500, 1000, 2500, 5000];
 
 export default function PostScreen() {
@@ -58,6 +69,7 @@ export default function PostScreen() {
   const [service, setService] = useState<Service>("snow");
   const [sqft, setSqft] = useState("1000");
   const [conds, setConds] = useState<string[]>([]);
+  const [dumping, setDumping] = useState<Record<string, number>>({});
   const [address, setAddress] = useState("");
   const [when, setWhen] = useState("");
   const [notes, setNotes] = useState("");
@@ -67,13 +79,20 @@ export default function PostScreen() {
 
   const sq = parseInt(sqft, 10) || 0;
   const valid = useMemo(() => conds.filter((c) => CONDITIONS.find((x) => x.key === c)?.services.includes(service)), [conds, service]);
+  const validDumping = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const item of DUMPING_ITEMS) {
+      if (item.services.includes(service) && (dumping[item.key] || 0) > 0) out[item.key] = dumping[item.key];
+    }
+    return out;
+  }, [dumping, service]);
 
   useEffect(() => {
     if (sq < 50) return setEst(null);
     setEstLoading(true);
     const t = setTimeout(async () => {
       try {
-        setEst(await api<Estimate>("/estimate", { body: { service, sqft: sq, conditions: valid } }));
+        setEst(await api<Estimate>("/estimate", { body: { service, sqft: sq, conditions: valid, dumping_items: validDumping } }));
       } catch {
         setEst(null);
       } finally {
@@ -81,18 +100,26 @@ export default function PostScreen() {
       }
     }, 300);
     return () => clearTimeout(t);
-  }, [service, sq, valid]);
+  }, [service, sq, valid, validDumping]);
 
   const toggle = (k: string) => setConds((c) => (c.includes(k) ? c.filter((x) => x !== k) : [...c, k]));
+  const stepDumping = (k: string, delta: number) =>
+    setDumping((prev) => {
+      const next = Math.max(0, Math.min(25, (prev[k] || 0) + delta));
+      const copy = { ...prev };
+      if (next === 0) delete copy[k];
+      else copy[k] = next;
+      return copy;
+    });
 
   const submit = async () => {
     if (address.trim().length < 3) return toast("Add the job address", "error");
     if (sq < 50) return toast("Area must be at least 50 sq ft", "error");
     setSaving(true);
     try {
-      const job = await api<Job>("/jobs", { body: { service, sqft: sq, conditions: valid, address, notes, scheduled_for: when } });
+      const job = await api<Job>("/jobs", { body: { service, sqft: sq, conditions: valid, dumping_items: validDumping, address, notes, scheduled_for: when } });
       toast("Job posted! Contractors can see it now.", "success");
-      setAddress(""); setNotes(""); setWhen(""); setConds([]);
+      setAddress(""); setNotes(""); setWhen(""); setConds([]); setDumping({});
       router.push(`/job/${job.id}`);
     } catch (e: any) {
       toast(e.message, "error");
@@ -178,9 +205,56 @@ export default function PostScreen() {
           </View>
         </View>
 
+        {DUMPING_ITEMS.some((d) => d.services.includes(service)) ? (
+          <View style={styles.section}>
+            <Text style={styles.label}>Canadian Dumping &amp; Disposal Fees (optional)</Text>
+            <Text style={styles.hint}>Select any items requiring municipal landfill or recycling transfer-station disposal fees (CAD).</Text>
+            <View style={{ gap: space.sm }}>
+              {DUMPING_ITEMS.filter((d) => d.services.includes(service)).map((d) => {
+                const qty = dumping[d.key] || 0;
+                return (
+                  <View
+                    key={d.key}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      padding: space.md,
+                      borderRadius: radius.md,
+                      borderWidth: 1,
+                      borderColor: qty > 0 ? colors.brandPrimary : colors.border,
+                      backgroundColor: qty > 0 ? colors.brandTertiary : colors.surfaceCard,
+                    }}
+                  >
+                    <View style={{ flex: 1, paddingRight: space.sm }}>
+                      <Text style={[styles.condText, { fontWeight: "700" }]}>{d.label}</Text>
+                      <Text style={styles.hint}>+${d.fee} CAD each</Text>
+                    </View>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
+                      <Pressable
+                        onPress={() => stepDumping(d.key, -1)}
+                        style={{ width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: colors.border, alignItems: "center", justifyContent: "center", backgroundColor: colors.surfaceCard }}
+                      >
+                        <Text style={{ fontSize: 18, fontWeight: "700", color: colors.onSurface }}>−</Text>
+                      </Pressable>
+                      <Text style={{ minWidth: 22, textAlign: "center", fontWeight: "800", color: colors.onSurface }}>{qty}</Text>
+                      <Pressable
+                        onPress={() => stepDumping(d.key, 1)}
+                        style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: colors.brandPrimary, alignItems: "center", justifyContent: "center" }}
+                      >
+                        <Text style={{ fontSize: 18, fontWeight: "700", color: colors.onBrandPrimary }}>+</Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         <View style={styles.section}>
           <Text style={styles.label}>Address</Text>
-          <TextInput testID="address-input" value={address} onChangeText={setAddress} placeholder="123 Maple St, Springfield" placeholderTextColor={colors.muted} style={styles.field} />
+          <TextInput testID="address-input" value={address} onChangeText={setAddress} placeholder="123 Maple St, Toronto, ON" placeholderTextColor={colors.muted} style={styles.field} />
           <Text style={styles.label}>When (optional)</Text>
           <TextInput testID="when-input" value={when} onChangeText={setWhen} placeholder="e.g. Tomorrow before 8am" placeholderTextColor={colors.muted} style={styles.field} />
           <Text style={styles.label}>Notes (optional)</Text>

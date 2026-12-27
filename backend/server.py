@@ -1296,19 +1296,34 @@ def surge_now(doc: Optional[dict]) -> Optional[dict]:
     return None
 
 
+DEFAULT_DUMPING_FEES = {
+    "mattress": {"label": "Mattress / Box Spring", "fee": 25.0, "services": ["junk"]},
+    "fridge_freezer": {"label": "Fridge / Freezer / AC (Freon)", "fee": 40.0, "services": ["junk"]},
+    "appliance": {"label": "Large Appliance (Washer / Dryer / Stove)", "fee": 20.0, "services": ["junk"]},
+    "electronics": {"label": "Electronics / TV / Monitor (E-Waste)", "fee": 15.0, "services": ["junk"]},
+    "tires": {"label": "Tires (Car / Truck)", "fee": 12.0, "services": ["junk"]},
+    "sofa_furniture": {"label": "Sofa / Couch / Upholstered Furniture", "fee": 20.0, "services": ["junk"]},
+    "paint_hazmat": {"label": "Paint Cans / Propane / Hazmat", "fee": 15.0, "services": ["junk"]},
+    "construction_debris": {"label": "Drywall / Shingles / Reno Debris (load)", "fee": 45.0, "services": ["junk", "yard"]},
+    "green_waste": {"label": "Yard / Brush / Tree Waste Dumping (load)", "fee": 20.0, "services": ["yard", "junk"]},
+}
+
+
 async def get_pricing() -> dict:
     doc = await db.settings.find_one({"key": "pricing"}, {"_id": 0}) or {}
-    saved, saved_c = doc.get("services", {}), doc.get("conditions", {})
+    saved, saved_c, saved_d = doc.get("services", {}), doc.get("conditions", {}), doc.get("dumping_fees", {})
     services = {k: {**v, **{f: saved[k][f] for f in ("rate", "minimum") if f in saved.get(k, {})}}
                 for k, v in DEFAULT_SERVICES.items()}
     conditions = {k: {**v, "pct": saved_c.get(k, v["pct"])} for k, v in CONDITIONS.items()}
-    return {"services": services, "conditions": conditions, "updated_at": doc.get("updated_at"),
+    dumping_fees = {k: {**v, "fee": float(saved_d.get(k, v["fee"]))} for k, v in DEFAULT_DUMPING_FEES.items()}
+    return {"services": services, "conditions": conditions, "dumping_fees": dumping_fees, "updated_at": doc.get("updated_at"),
             "cancellation_fee_pct": float(doc.get("cancellation_fee_pct", DEFAULT_CANCELLATION_FEE_PCT)),
             "surge": surge_now(await db.settings.find_one({"key": "surge"}, {"_id": 0}))}
 
 
-def estimate(pricing: dict, service: str, sqft: int, conditions: list[str], zone_surge: Optional[float] = None) -> dict:
+def estimate(pricing: dict, service: str, sqft: int, conditions: list[str], zone_surge: Optional[float] = None, dumping_items: Optional[dict[str, int]] = None) -> dict:
     services, conds, surge = pricing["services"], pricing["conditions"], pricing.get("surge")
+    dump_cfg = pricing.get("dumping_fees") or DEFAULT_DUMPING_FEES
     if service not in services:
         raise HTTPException(400, "Unknown service")
     s = services[service]
@@ -1329,7 +1344,31 @@ def estimate(pricing: dict, service: str, sqft: int, conditions: list[str], zone
         amt = (base + extra) * (eff_mult - 1)
         extra += amt
         lines.append({"label": f"Storm surge (×{eff_mult:g})", "amount": round2(amt)})
-    return {"service": service, "sqft": sqft, "conditions": valid, "lines": lines, **split(base + extra),
+
+    # Canadian municipal dumping / disposal fees (100% pass-through reimbursed to contractor)
+    dumping_total = 0.0
+    valid_dumping: dict[str, int] = {}
+    for k, raw_qty in (dumping_items or {}).items():
+        if k not in dump_cfg or service not in dump_cfg[k]["services"]:
+            continue
+        try:
+            qty = max(0, min(50, int(raw_qty)))
+        except (TypeError, ValueError):
+            continue
+        if qty <= 0:
+            continue
+        fee_amt = round2(float(dump_cfg[k]["fee"]) * qty)
+        valid_dumping[k] = qty
+        dumping_total = round2(dumping_total + fee_amt)
+        qty_txt = f" (×{qty})" if qty > 1 else ""
+        lines.append({"label": f"{dump_cfg[k]['label']} dumping fee{qty_txt}", "amount": fee_amt})
+
+    sp = split(base + extra)
+    if dumping_total > 0:
+        sp["total"] = round2(sp["total"] + dumping_total)
+        sp["contractor_share"] = round2(sp["contractor_share"] + dumping_total)
+    return {"service": service, "sqft": sqft, "conditions": valid, "dumping_items": valid_dumping,
+            "dumping_fees_total": dumping_total, "lines": lines, **sp,
             "surge": eff_mult if eff_mult > 1.0 else None}
 
 
@@ -1465,11 +1504,12 @@ class EstimateIn(BaseModel):
     service: str
     sqft: int = Field(ge=50, le=200000)
     conditions: List[str] = []
+    dumping_items: dict[str, int] = {}
 
 
 @api.post("/estimate")
 async def estimate_route(body: EstimateIn, authorization: str = Header(None)):
-    est = estimate(await get_pricing(), body.service, body.sqft, body.conditions)
+    est = estimate(await get_pricing(), body.service, body.sqft, body.conditions, dumping_items=body.dumping_items)
     try:  # signed-in clients also see their loyalty discount
         user = await user_from_auth(authorization)
     except HTTPException:
@@ -1961,10 +2001,14 @@ async def create_job(body: JobIn, user=Depends(current_user)):
     pos = (body.lat, body.lng) if (body.lat is not None and body.lng is not None) else await geocode(body.address)
     zone = await _zone_surge_for_pos(pos[0], pos[1]) if pos else None
     est = await with_loyalty(
-        estimate(pricing, body.service, body.sqft, body.conditions, zone_surge=(zone["multiplier"] if zone else None)),
+        estimate(pricing, body.service, body.sqft, body.conditions,
+                 zone_surge=(zone["multiplier"] if zone else None),
+                 dumping_items=body.dumping_items),
         user["id"],
     )
     job = new_job(user, body.model_dump(), est, services, pos)
+    job["dumping_items"] = est.get("dumping_items") or {}
+    job["dumping_fees_total"] = est.get("dumping_fees_total") or 0.0
     job["payment_method"] = body.payment_method
     if zone:
         job["surge_zone_name"] = zone.get("name")
@@ -4024,6 +4068,7 @@ class RateIn(BaseModel):
 class PricingIn(BaseModel):
     services: dict[Literal["snow", "lawn", "yard", "junk", "pressure_wash", "gutter", "pet_waste"], RateIn]
     conditions: dict[str, float] = {}  # condition key -> surcharge as a fraction (0.25 = +25%)
+    dumping_fees: dict[str, float] = {}  # Canadian dumping item key -> flat CAD fee per item
     cancellation_fee_pct: Optional[float] = Field(None, ge=0, le=1)
 
 
@@ -4050,9 +4095,13 @@ async def set_pricing(body: PricingIn, user=Depends(current_user)):
     bad = [k for k, v in body.conditions.items() if k not in CONDITIONS or not 0 <= v <= 2]
     if bad:
         raise HTTPException(400, "Condition surcharges must be between 0% and 200%")
+    bad_d = [k for k, v in body.dumping_fees.items() if k not in DEFAULT_DUMPING_FEES or not 0 <= v <= 500]
+    if bad_d:
+        raise HTTPException(400, "Dumping fees must be between $0 and $500")
     upd_doc = {
         "key": "pricing", "services": {k: v.model_dump() for k, v in body.services.items()},
         **{f"conditions.{k}": round(v, 4) for k, v in body.conditions.items()},
+        **{f"dumping_fees.{k}": round2(v) for k, v in body.dumping_fees.items()},
         "updated_at": now().isoformat(), "updated_by": user["id"],
     }
     if body.cancellation_fee_pct is not None:

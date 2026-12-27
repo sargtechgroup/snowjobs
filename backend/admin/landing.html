@@ -847,6 +847,11 @@
             <div id="condChips" class="cond-chips"></div>
           </div>
 
+          <div class="form-group" id="dumpWrap" style="display:none;">
+            <div class="form-label"><span>Canadian Dumping / Disposal Fees</span><span>CAD per item</span></div>
+            <div id="dumpList" style="display:flex;flex-direction:column;gap:6px;max-height:175px;overflow-y:auto;padding-right:2px;"></div>
+          </div>
+
           <div class="estimate-box">
             <div id="estLines"></div>
             <div class="estimate-total">
@@ -1346,6 +1351,7 @@
       selectedCreditAmount: 100,
       pricing: null,
       selectedConditions: new Set(),
+      dumpingItems: {},
       lastEstimate: null,
       selectedAddressCoords: null,
       authMode: "register",
@@ -1410,7 +1416,40 @@
         const active = appState.selectedConditions.has(key) ? "active" : "";
         return `<button type="button" class="cond-chip ${active}" onclick="toggleCondition('${esc(key)}')">${esc(c.label)}</button>`;
       }).join("");
+      renderDumpingFees();
     }
+
+    function renderDumpingFees() {
+      if (!appState.pricing) return;
+      const svc = $("svcSelect").value;
+      const dumps = Object.entries(appState.pricing.dumping_fees || {}).filter(([, d]) =>
+        (d.services || []).includes(svc)
+      );
+      if (!dumps.length) {
+        $("dumpWrap").style.display = "none";
+        return;
+      }
+      $("dumpWrap").style.display = "block";
+      $("dumpList").innerHTML = dumps.map(([key, d]) => {
+        const qty = appState.dumpingItems[key] || 0;
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;border:1px solid ${qty > 0 ? "var(--brand)" : "var(--border)"};background:${qty > 0 ? "var(--brand-soft)" : "#FAFBF9"};font-size:12.5px;">
+          <div><strong>${esc(d.label)}</strong> <span style="color:var(--muted);">(${money(d.fee)})</span></div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px;" onclick="stepDumping('${esc(key)}', -1)">&minus;</button>
+            <strong style="min-width:16px;text-align:center;">${qty}</strong>
+            <button type="button" class="btn btn-primary btn-sm" style="padding:2px 8px;" onclick="stepDumping('${esc(key)}', 1)">+</button>
+          </div>
+        </div>`;
+      }).join("");
+    }
+
+    window.stepDumping = (key, delta) => {
+      const next = Math.max(0, Math.min(25, (appState.dumpingItems[key] || 0) + delta));
+      if (next === 0) delete appState.dumpingItems[key];
+      else appState.dumpingItems[key] = next;
+      renderDumpingFees();
+      refreshEstimate();
+    };
 
     window.toggleCondition = (key) => {
       if (appState.selectedConditions.has(key)) appState.selectedConditions.delete(key);
@@ -1434,7 +1473,7 @@
       try {
         const est = await api("/api/estimate", {
           method: "POST",
-          body: JSON.stringify({ service: svc, sqft, conditions: [...appState.selectedConditions] }),
+          body: JSON.stringify({ service: svc, sqft, conditions: [...appState.selectedConditions], dumping_items: appState.dumpingItems }),
         });
         appState.lastEstimate = est;
         $("estTotal").textContent = money(est.total);
@@ -1762,6 +1801,7 @@
             service: $("svcSelect").value,
             sqft: Math.max(50, Math.min(200000, parseInt($("sqftInput").value, 10) || 1200)),
             conditions: [...appState.selectedConditions],
+            dumping_items: appState.dumpingItems,
             address,
             lat: appState.selectedAddressCoords?.lat ?? null,
             lng: appState.selectedAddressCoords?.lng ?? null,

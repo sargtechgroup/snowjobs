@@ -4680,6 +4680,59 @@ async def vet_contractor(user_id: str, body: DecisionIn, user=Depends(current_us
     return {"ok": True}
 
 
+_VETTING_CHECK_RULES = {
+    "id_photo": "Canadian government-issued photo ID must be clear, unexpired, match legal name, and confirm age 18+ (PIPEDA / KYC).",
+    "coi_photo": "Commercial General Liability (CGL) Certificate of Insurance must be active and unexpired if Insured badge is claimed.",
+    "phone_experience": "Valid Canadian contact phone number and relevant outdoor-service experience provided.",
+    "equipment": "Contractor supplies own tools/equipment (CRA independent contractor rule); truck required for Junk Removal.",
+    "legal_age_work": "Rule 1: Applicant attested 18+ age and legal eligibility to perform independent work in Canada.",
+    "legal_independent": "Rule 2: Applicant acknowledged CRA independent contractor status (own schedule/tools, T4A >= $500 CAD/yr).",
+    "legal_insurance": "Rule 3: Applicant acknowledged responsibility for commercial liability & provincial WCB/WSIB clearance.",
+    "legal_privacy_nosub": "Rule 4: Applicant agreed to PIPEDA/Law 25 client data privacy & no unauthorized subcontracting.",
+}
+
+
+class VettingReviewCheckIn(BaseModel):
+    item_key: str = Field(..., min_length=2, max_length=40)
+    checked: bool
+
+
+@api.patch("/owner/contractors/{user_id}/review-checks")
+async def update_contractor_review_check(user_id: str, body: VettingReviewCheckIn, user=Depends(current_user)):
+    """Toggle a verification checkmark on a contractor's submitted application item with audit timestamp."""
+    require_staff_or_owner(user)
+    if body.item_key not in _VETTING_CHECK_RULES:
+        raise HTTPException(400, "Unknown verification checklist item")
+    target = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "Contractor not found")
+    ts = now().isoformat()
+    reviewer = user.get("name") or user.get("email") or user["id"]
+    role_label = "Super Admin" if user.get("is_owner") else "Staff"
+    vet = dict(target.get("vetting") or {})
+    checks = dict(vet.get("review_checks") or {})
+    checks[body.item_key] = {
+        "checked": bool(body.checked),
+        "checked_at": ts,
+        "checked_by": reviewer,
+        "checked_by_role": role_label,
+        "rule": _VETTING_CHECK_RULES[body.item_key],
+    }
+    log_entry = {
+        "item_key": body.item_key,
+        "checked": bool(body.checked),
+        "at": ts,
+        "by": reviewer,
+        "role": role_label,
+    }
+    vet["review_checks"] = checks
+    vet_log = list(vet.get("review_log") or [])
+    vet_log.insert(0, log_entry)
+    vet["review_log"] = vet_log[:100]
+    await db.users.update_one({"user_id": user_id}, {"$set": {"vetting": vet, "updated_at": ts}})
+    return {"ok": True, "item_key": body.item_key, "check": checks[body.item_key], "review_checks": checks}
+
+
 class ContractorReviewActionIn(BaseModel):
     action: Literal["clear", "suspend", "unpause"]
     note: str = Field("", max_length=300)

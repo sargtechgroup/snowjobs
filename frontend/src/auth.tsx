@@ -185,7 +185,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setError(null);
     await storage.setItem("pending_role", role);
     const redirectUrl = Platform.OS === "web" ? window.location.origin + "/" : Linking.createURL("auth-callback");
-    const authUrl = `${BACKEND}/api/auth/google/start?return_uri=${encodeURIComponent(redirectUrl)}`;
+    const pollId = Platform.OS === "web" ? "" : `m_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+    const authUrl = `${BACKEND}/api/auth/google/start?return_uri=${encodeURIComponent(redirectUrl)}${pollId ? `&poll_id=${encodeURIComponent(pollId)}` : ""}`;
     if (Platform.OS === "web") {
       if (window.self === window.top) {
         window.location.href = authUrl;
@@ -196,15 +197,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     let captured: string | null = null;
+    let polledSid: string | null = null;
     const sub = Linking.addEventListener("url", ({ url }) => {
       captured = url;
     });
+    // Poll in background while the mobile browser is open so Android Chrome Custom Tabs auto-closes as soon as Google completes
+    const timer = setInterval(async () => {
+      if (!pollId || polledSid || captured) return;
+      try {
+        const r = await fetch(`${BACKEND}/api/auth/google/poll/${encodeURIComponent(pollId)}`);
+        if (r.ok) {
+          const j = await r.json();
+          if (j?.ready && j?.session_id) {
+            polledSid = j.session_id;
+            WebBrowser.dismissBrowser();
+          }
+        }
+      } catch {}
+    }, 1500);
     try {
       const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUrl, {
         preferEphemeralSession: true,
       });
       const url = (result.type === "success" ? result.url : null) || captured;
-      const sid = extractSessionId(url);
+      let sid = extractSessionId(url) || polledSid;
+      if (!sid && pollId) {
+        try {
+          const r = await fetch(`${BACKEND}/api/auth/google/poll/${encodeURIComponent(pollId)}`);
+          if (r.ok) {
+            const j = await r.json();
+            if (j?.ready && j?.session_id) sid = j.session_id;
+          }
+        } catch {}
+      }
       if (sid) {
         await exchange(sid);
       } else if (result.type === "dismiss" || result.type === "cancel") {
@@ -215,6 +240,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (e: any) {
       setError(e?.message || "Could not open Google sign-in.");
     } finally {
+      clearInterval(timer);
       sub.remove();
     }
   };

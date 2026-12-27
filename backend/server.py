@@ -4516,11 +4516,19 @@ async def set_pricing(body: PricingIn, user=Depends(current_user)):
     return await get_pricing()
 
 
+async def purge_demo_data() -> dict:
+    """Remove all demo/sample jobs and demo/sample users (never touches real accounts or real bookings)."""
+    sample_ids = [p["user_id"] for p in SAMPLE_PEOPLE]
+    j_res = await db.jobs.delete_many({"is_demo": True})
+    u_res = await db.users.delete_many({"$or": [{"is_demo": True}, {"user_id": {"$in": sample_ids}}]})
+    return {"removed_jobs": j_res.deleted_count, "removed_users": u_res.deleted_count}
+
+
 @api.post("/owner/sample-data/remove")
 async def remove_samples(user=Depends(current_user)):
     require_owner(user)
-    res = await db.jobs.update_many({"is_demo": True, **LIVE}, {"$set": {"is_deleted": True, "updated_at": now().isoformat()}})
-    return {"removed": res.modified_count}
+    out = await purge_demo_data()
+    return {"removed": out["removed_jobs"], **out}
 
 
 class StaffAuthIn(BaseModel):
@@ -5566,10 +5574,18 @@ async def seed_samples() -> None:
 
 async def boot() -> None:
     await ensure_indexes()
-    try:
-        await seed_samples()
-    except Exception as exc:
-        logger.error("seed_samples: %s", exc)
+    if (os.environ.get("SEED_DEMO_DATA") or "").strip().lower() == "true":
+        try:
+            await seed_samples()
+        except Exception as exc:
+            logger.error("seed_samples: %s", exc)
+    else:
+        try:
+            purged = await purge_demo_data()
+            if purged["removed_jobs"] or purged["removed_users"]:
+                logger.info("Purged demo data on boot: %s", purged)
+        except Exception as exc:
+            logger.error("purge_demo_data: %s", exc)
     try:
         all_u = await db.users.find({}, {"_id": 0}).to_list(1000)
         for u in all_u:
